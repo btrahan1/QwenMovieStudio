@@ -9,7 +9,7 @@
  */
 import type { Screenplay, Timeline, TimelineBeat } from './timeline';
 import type { RenderFormat, RenderResult } from './render-client';
-import { drawStudioOverlay, type CaptionState, type CtaState, type MediaOverlayState } from './overlay';
+import { drawStudioOverlay, type CaptionState, type CtaState, type MediaOverlayState, type SystemBoxState } from './overlay';
 
 export type ComfyStyleMode =
   | 'comfy_photo'
@@ -88,6 +88,12 @@ function buildBeatPrompt(mode: ComfyStyleMode, sp: Screenplay, beat: TimelineBea
   const style = isPhoto
     ? 'photorealistic cinematic live-action film still, shot on 35mm lens, natural skin texture, crisp focus, shallow depth of field, movie lighting'
     : 'vibrant Korean WebToon manhwa comic illustration, clean sharp ink lineart, rich cel-shaded colors, expressive cinematic lighting';
+
+  // If the beat specifies a custom visualPrompt (e.g., Book-to-Skit narrator / monster / spell / action shot),
+  // render that exact scene illustration directly!
+  if (beat.visualPrompt && beat.visualPrompt.trim()) {
+    return `${style}, ${beat.visualPrompt.trim()}, dramatic cinematic composition, high detail, no text, no subtitles, no UI`;
+  }
 
   const scene = sp.scenes[0];
   const setDesc = scene?.customSet?.name
@@ -200,8 +206,11 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
       bar.style.width = `${Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))}%`;
 
       const prompt = buildBeatPrompt(mode, screenplay, b);
-      // Lock the seed per speaking character so Flux keeps the same hair, face & clothes across shots!
-      const actorSeed = stableCharacterSeed(`${projectName}:${b.who ?? 'scene'}`);
+      // Lock the seed per speaking character (or per beat for custom visualPrompt scene illustrations!)
+      const seedKey = b.visualPrompt
+        ? `${projectName}:scene:${b.index}`
+        : `${projectName}:${b.who ?? 'scene'}`;
+      const actorSeed = stableCharacterSeed(seedKey);
       beatSeeds.set(b.index, actorSeed);
       const fRes = await fetch('/api/comfy/frame', {
         method: 'POST',
@@ -230,6 +239,9 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
         const b = lineBeats[i];
         const imgUrl = beatImageUrls.get(b.index);
         if (!imgUrl || !b.tts?.wavUrl) continue;
+        // Skip Sonic lip-sync on off-screen narrator / custom action scene illustrations
+        const speakerMember = screenplay.cast.find((c) => c.id === b.who);
+        if (b.visualPrompt || speakerMember?.isNarrator || b.who === 'narrator') continue;
         statusEl.textContent = `Pass 2/2 — Animating talking face ${i + 1} / ${lineBeats.length} via Sonic…`;
         bar.style.width = `${25 + Math.round((i / Math.max(1, lineBeats.length)) * 35)}%`;
         try {
@@ -322,23 +334,26 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
       const dh = drawImg.naturalHeight * scale;
       ctx.drawImage(drawImg, (format.width - dw) / 2, (format.height - dh) / 2, dw, dh);
 
-      // Build overlay states (captions, product showcase card, CTA end card)
+      // Build overlay states (captions, product showcase card, LitRPG system box, CTA end card)
       let caption: CaptionState | null = null;
       let cta: CtaState | null = null;
       let media: MediaOverlayState | null = null;
+      let systemBox: SystemBoxState | null = null;
       if (beat) {
         const dur = Math.max(0.05, beat.end - beat.start);
         const progress = Math.max(0, Math.min(1, (t - beat.start) / dur));
         if (beat.media) media = { imageUrl: beat.media, label: beat.mediaLabel, progress };
+        if (beat.systemBox?.body) systemBox = { title: beat.systemBox.title, body: beat.systemBox.body, progress };
         if (beat.type === 'cta' && beat.title) {
           cta = { title: beat.title, subtitle: beat.subtitle, url: beat.url, badge: beat.badge, progress };
           media = null;
+          systemBox = null;
         } else if (beat.type === 'line' && beat.text) {
           const member = screenplay.cast.find((c) => c.id === beat.who);
           caption = { text: beat.text, speaker: member?.name ?? beat.who, progress };
         }
       }
-      drawStudioOverlay(ctx, format.width, format.height, caption, cta, captionsEnabled, media);
+      drawStudioOverlay(ctx, format.width, format.height, caption, cta, captionsEnabled, media, systemBox);
 
       const blob = await canvasToPngBlob(comp);
       const fr = await fetch(`/api/render/frame/${jobId}`, {

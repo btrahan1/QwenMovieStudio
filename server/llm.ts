@@ -8,7 +8,7 @@
  * POST /api/llm/write { idea, set, lighting, castIds, durationSec } -> { screenplay }
  */
 import { Router } from 'express';
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -231,6 +231,12 @@ function normalizeScreenplay(sp: Record<string, unknown>, fallbackCastIds: strin
     if (typeof c.tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.tint)) {
       entry.tint = c.tint;
     }
+    if (typeof c.appearance === 'string' && c.appearance.trim()) {
+      entry.appearance = c.appearance.trim();
+    }
+    if (c.isNarrator === true || entry.id === 'narrator') {
+      entry.isNarrator = true;
+    }
     return entry;
   });
 
@@ -272,6 +278,35 @@ function normalizeScreenplay(sp: Record<string, unknown>, fallbackCastIds: strin
 
 export function createLlmRouter(): Router {
   const router = Router();
+
+  /** One LLM round-trip. Returns the raw message content or throws. */
+  const callLlm = async (messages: Array<{ role: string; content: string }>): Promise<string> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 300_000);
+    let llmRes: Response;
+    try {
+      llmRes = await fetch(`${LLM_URL}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: LLM_MODEL,
+          temperature: 0.8,
+          max_tokens: 4096,
+          messages,
+        }),
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!llmRes.ok) throw new Error(`HTTP_${llmRes.status}`);
+    const data = (await llmRes.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) throw new Error('EMPTY');
+    return content;
+  };
 
   router.post('/write', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -409,35 +444,6 @@ export function createLlmRouter(): Router {
       'Return ONLY the JSON object.',
     ].join('\n');
 
-    /** One LLM round-trip. Returns the raw message content or throws. */
-    const callLlm = async (messages: Array<{ role: string; content: string }>): Promise<string> => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 300_000);
-      let llmRes: Response;
-      try {
-        llmRes = await fetch(`${LLM_URL}/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: LLM_MODEL,
-            temperature: 0.8,
-            max_tokens: 4096,
-            messages,
-          }),
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
-      if (!llmRes.ok) throw new Error(`HTTP_${llmRes.status}`);
-      const data = (await llmRes.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const content = data.choices?.[0]?.message?.content;
-      if (!content) throw new Error('EMPTY');
-      return content;
-    };
-
     /** Cast ids that actually speak (have a "line" beat) in the screenplay. */
     const speakersOf = (sp: Record<string, unknown>): Set<string> => {
       const used = new Set<string>();
@@ -544,6 +550,206 @@ export function createLlmRouter(): Router {
           error: `Could not reach llama-server at ${LLM_URL}. Is it running? (${msg})`,
         });
       }
+    }
+  });
+
+  // Adapt a book excerpt / chapter (LitRPG, fantasy, sci-fi, comedy) into a ready-to-render QwenMovieStudio screenplay!
+  router.post('/book-to-skit', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const excerpt = typeof body.excerpt === 'string' ? body.excerpt.trim() : '';
+    const bookTitle = typeof body.bookTitle === 'string' ? body.bookTitle.trim() : '';
+    const author = typeof body.author === 'string' ? body.author.trim() : '';
+    const mode = body.mode === 'episode' ? 'episode' : 'tiktok_hook';
+    const ctaUrl = typeof body.ctaUrl === 'string' && body.ctaUrl.trim()
+      ? body.ctaUrl.trim()
+      : 'Available on Kindle Unlimited';
+    const coverDataUrl = typeof body.coverDataUrl === 'string' ? body.coverDataUrl : '';
+
+    if (!excerpt) {
+      res.status(400).json({ error: 'Please paste a book excerpt or chapter scene first.' });
+      return;
+    }
+    if (excerpt.length > 15000) {
+      res.status(400).json({ error: 'Excerpt is too long (max 15,000 chars — paste 1 scene or chapter section).' });
+      return;
+    }
+
+    const manifest = await loadCharacterManifest();
+    const manifestIds = manifest.map((m) => m.id);
+    const defaultChar = manifestIds[0] ?? 'avatar_c';
+    const voiceHint = VOICE_INFO
+      .map((v) => `${v.id} (${v.label}, ${v.accent} ${v.gender})`)
+      .join(', ');
+
+    const isHook = mode === 'tiktok_hook';
+    const targetLines = isHook ? '6 to 9 punchy lines (30-55 seconds total)' : '10 to 16 dramatic lines (60-120 seconds total)';
+
+    const systemPrompt = [
+      'You are an expert BookTok trailer director & LitRPG/fantasy animation adapter.',
+      'You convert a prose book excerpt into a QwenMovieStudio screenplay JSON.',
+      'You output ONLY a single valid JSON object. No markdown, no code fences, no commentary.',
+      '',
+      'EXACT JSON SCHEMA:',
+      '{',
+      '  "title": "Short catchy episode/trailer title",',
+      '  "format": { "aspect": "9:16", "width": 1080, "height": 1920, "fps": 30 },',
+      '  "cast": [',
+      '    {',
+      '      "id": "narrator",',
+      '      "character": "avatar_c",',
+      '      "voice": "bm_george",',
+      '      "name": "Narrator",',
+      '      "isNarrator": true,',
+      '      "appearance": "dramatic fantasy storyteller"',
+      '    },',
+      '    {',
+      '      "id": "hero",',
+      '      "character": "avatar_c",',
+      '      "voice": "am_adam",',
+      '      "name": "Character Name",',
+      '      "appearance": "DETAILED locked visual description: age, race/species, hair color & style, exact armor/outfit, weapons/accessories so ComfyUI draws the exact same person in every shot"',
+      '    }',
+      '  ],',
+      '  "scenes": [',
+      '    {',
+      '      "id": "s1",',
+      '      "set": "street_night",',
+      '      "lighting": "moody",',
+      '      "staging": { "hero": { "pos": [-0.7, 0, 0], "face": "camera" } },',
+      '      "beats": [',
+      '        { "type": "sfx", "name": "whoosh" },',
+      '        {',
+      '          "type": "line",',
+      '          "who": "narrator",',
+      '          "emotion": "neutral",',
+      '          "camera": "wide",',
+      '          "text": "Short punchy narration line...",',
+      '          "visualPrompt": "vivid cinematic illustration of the exact dungeon, monster, magic spell, or scene happening right now (no text)"',
+      '        },',
+      '        {',
+      '          "type": "line",',
+      '          "who": "hero",',
+      '          "emotion": "surprised",',
+      '          "camera": "close_up",',
+      '          "text": "Spoken dialogue line from the book!",',
+      '          "systemBox": { "title": "SYSTEM NOTIFICATION", "body": "[LEVEL UP! +5 SNARK]" }',
+      '        },',
+      '        { "type": "sfx", "name": "ding" },',
+      '        {',
+      '          "type": "cta",',
+      '          "seconds": 4.0,',
+      '          "badge": "KINDLE UNLIMITED",',
+      '          "title": "Book Title",',
+      '          "subtitle": "Read the full LitRPG adventure today!",',
+      '          "url": "Available on Kindle Unlimited"',
+      '        }',
+      '      ]',
+      '    }',
+      '  ]',
+      '}',
+      '',
+      'RULES:',
+      `- Target ${targetLines}. Keep every spoken line crisp (6-18 words) so captions pop and pacing feels electric.`,
+      `- Valid character fallback IDs (for 3D preview): ${manifestIds.slice(0, 8).join(', ')}.`,
+      `- Valid Kokoro voices: ${voiceHint}. Give EVERY cast member a distinct voice! Use bm_george or am_adam for "narrator".`,
+      '- EVERY speaking character in cast MUST have a rich, specific "appearance" string describing their exact face, hair, species/race, and armor/clothing.',
+      '- For "narrator" lines (and action/establishing moments), ALWAYS include a rich "visualPrompt" describing the exact fantasy/LitRPG action or monster on screen (no text in image).',
+      '- For character dialogue lines, omit "visualPrompt" (so the studio automatically frames that character using their locked "appearance" for Talking Sonic lip-sync!).',
+      '- LitRPG System Popups: whenever the excerpt has a level-up, stat gain, skill unlock, quest, damage number, or funny system message (at least 1-2 times if it fits!), attach "systemBox": { "title": "SYSTEM ALERT", "body": "..." } to that beat and put a { "type": "sfx", "name": "ding" } or "alert" right before it!',
+      `- Valid SFX names: ${VALID_SFX.join(', ')}. Use 2-4 well-placed SFX.`,
+      `- Valid emotions: ${VALID_EMOTIONS.join(', ')}.`,
+      isHook
+        ? '- TIKTOK BOOK HOOK MODE: Start with an instant scroll-stopping hook in the first 3 seconds, build to a funny or intense cliffhanger, and END with a "cta" beat teasing the book!'
+        : '- EPISODE SCENE MODE: Faithfully dramatize the scene with narrator prose + character dialogue, and finish with a brief "cta" title card.',
+    ].join('\n');
+
+    const userPrompt = [
+      bookTitle ? `Book Title: "${bookTitle}"` : 'Book Title: (infer a punchy title from the excerpt)',
+      author ? `Author: ${author}` : '',
+      `CTA URL / Tagline: ${ctaUrl}`,
+      `Mode: ${isHook ? 'TikTok Book Hook Trailer (30-55s cliffhanger)' : 'Animated Episode Scene (60-120s)'}`,
+      '',
+      'BOOK EXCERPT TO ADAPT:',
+      '"""',
+      excerpt,
+      '"""',
+      '',
+      'Return ONLY the valid JSON screenplay object.',
+    ].filter(Boolean).join('\n');
+
+    try {
+      const messages: Array<{ role: string; content: string }> = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ];
+
+      let normalized: Record<string, unknown> | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const content = await callLlm(messages);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(stripFences(content));
+        } catch {
+          if (attempt === 0) {
+            messages.push({ role: 'assistant', content });
+            messages.push({ role: 'user', content: 'Invalid JSON. Return ONLY the raw JSON object.' });
+            continue;
+          }
+          res.status(502).json({ error: 'LLM did not return valid JSON. Try again.' });
+          return;
+        }
+        const candidate = normalizeScreenplay(parsed as Record<string, unknown>, [defaultChar], bookTitle || excerpt.slice(0, 200));
+        const validation = validateScreenplay(candidate);
+        if (!validation.ok) {
+          if (attempt === 0) {
+            messages.push({ role: 'assistant', content });
+            messages.push({ role: 'user', content: `Fix these schema errors and return ONLY JSON:\n${validation.errors.join('\n')}` });
+            continue;
+          }
+          res.status(502).json({ error: 'Book adaptation failed validation', details: validation.errors });
+          return;
+        }
+        normalized = candidate;
+        break;
+      }
+
+      if (!normalized) {
+        res.status(502).json({ error: 'Could not adapt excerpt into a valid screenplay.' });
+        return;
+      }
+
+      const titleStr = String((normalized as { title?: string }).title || bookTitle || 'book-skit');
+      const slug = titleStr.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'book-skit';
+
+      // Save optional book cover image into projects/<slug>/media/cover.png & attach to CTA beat!
+      let coverUrl: string | null = null;
+      if (coverDataUrl) {
+        const m = coverDataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+        if (m) {
+          const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+          const mediaDir = join(ROOT, 'projects', slug, 'media');
+          await mkdir(mediaDir, { recursive: true });
+          await writeFile(join(mediaDir, `cover.${ext}`), Buffer.from(m[2], 'base64'));
+          coverUrl = `/projects/${slug}/media/cover.${ext}`;
+
+          // Attach cover to the last CTA beat (or last line beat)
+          const scenes = (normalized.scenes as Array<{ beats?: Array<Record<string, unknown>> }>) ?? [];
+          const beats = scenes[0]?.beats ?? [];
+          const ctaBeat = [...beats].reverse().find((b) => b.type === 'cta');
+          if (ctaBeat) {
+            ctaBeat.media = coverUrl;
+            ctaBeat.mediaLabel = bookTitle || 'READ NOW';
+          }
+        }
+      }
+
+      console.log(`[llm/book-to-skit] adapted "${titleStr}" (${mode}) -> project "${slug}"`);
+      res.json({ screenplay: normalized, suggestedProjectName: slug, coverUrl });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(503).json({
+        error: `Could not reach llama-server at ${LLM_URL}. Is it running? (${msg})`,
+      });
     }
   });
 

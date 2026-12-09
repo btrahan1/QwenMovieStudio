@@ -17,7 +17,7 @@ import {
 import { FaceRig, type EmotionName, type VisemeTrack } from './face';
 import { BodyRig, type GestureName } from './body';
 import { MocapRig, pickMocapForCue } from './mocap';
-import { drawStudioOverlay, type CaptionState, type CtaState, type MediaOverlayState } from './overlay';
+import { drawStudioOverlay, type CaptionState, type CtaState, type MediaOverlayState, type SystemBoxState } from './overlay';
 import {
   buildSet,
   createLightingRig,
@@ -513,16 +513,19 @@ export class Stage {
     this.captionsEnabled = on;
   }
 
-  /** Compute current kinetic caption, media showcase & CTA end-card state from the active beat. */
-  private getOverlayState(): { caption: CaptionState | null; cta: CtaState | null; media: MediaOverlayState | null } {
-    if (!this.player) return { caption: null, cta: null, media: null };
+  /** Compute current kinetic caption, media showcase, LitRPG system box & CTA end-card state from the active beat. */
+  private getOverlayState(): { caption: CaptionState | null; cta: CtaState | null; media: MediaOverlayState | null; systemBox: SystemBoxState | null } {
+    if (!this.player) return { caption: null, cta: null, media: null, systemBox: null };
     const beat = this.player.activeBeat();
-    if (!beat) return { caption: null, cta: null, media: null };
+    if (!beat) return { caption: null, cta: null, media: null, systemBox: null };
     const t = this.player.time;
     const dur = Math.max(0.05, beat.end - beat.start);
     const progress = Math.max(0, Math.min(1, (t - beat.start) / dur));
     const media: MediaOverlayState | null = beat.media
       ? { imageUrl: beat.media, label: beat.mediaLabel, progress }
+      : null;
+    const systemBox: SystemBoxState | null = beat.systemBox?.body
+      ? { title: beat.systemBox.title, body: beat.systemBox.body, progress }
       : null;
 
     if (beat.type === 'cta' && beat.title) {
@@ -536,6 +539,7 @@ export class Stage {
           progress,
         },
         media: null,
+        systemBox: null,
       };
     }
     if (beat.type === 'line' && beat.text) {
@@ -548,15 +552,16 @@ export class Stage {
         },
         cta: null,
         media,
+        systemBox,
       };
     }
-    return { caption: null, cta: null, media };
+    return { caption: null, cta: null, media, systemBox };
   }
 
-  /** Draw live kinetic captions, media showcase & CTA end-card onto an arbitrary 2D canvas (used by MP4 export). */
+  /** Draw live kinetic captions, media showcase, LitRPG system box & CTA end-card onto an arbitrary 2D canvas. */
   drawOverlayOn(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-    const { caption, cta, media } = this.getOverlayState();
-    drawStudioOverlay(ctx, width, height, caption, cta, this.captionsEnabled, media);
+    const { caption, cta, media, systemBox } = this.getOverlayState();
+    drawStudioOverlay(ctx, width, height, caption, cta, this.captionsEnabled, media, systemBox);
   }
 
   private renderLiveOverlay(): void {

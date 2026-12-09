@@ -23,6 +23,13 @@ export interface CastMember {
   tint?: string;
   /** Optional locked physical/wardrobe description for ComfyUI consistency across shots. */
   appearance?: string;
+  /** True for off-screen narrators (renders action/scene visualPrompt instead of talking head). */
+  isNarrator?: boolean;
+}
+
+export interface SystemBoxDef {
+  title?: string;
+  body: string;
 }
 
 export interface ScreenplayBeat {
@@ -52,6 +59,10 @@ export interface ScreenplayBeat {
   /** Optional product screenshot URL to pop up as a showcase card during this beat. */
   media?: string;
   mediaLabel?: string;
+  /** Optional custom Flux/ComfyUI visual prompt for narration, action, or monster shots. */
+  visualPrompt?: string;
+  /** Optional LitRPG glowing blue System Notification HUD box during this beat. */
+  systemBox?: SystemBoxDef;
 }
 
 export interface ScreenplayScene {
@@ -106,6 +117,8 @@ export interface TimelineBeat {
   badge?: string;
   media?: string;
   mediaLabel?: string;
+  visualPrompt?: string;
+  systemBox?: SystemBoxDef;
 }
 
 export interface Timeline {
@@ -207,6 +220,8 @@ export function buildTimeline(
         badge: beat.badge,
         media: beat.media,
         mediaLabel: beat.mediaLabel,
+        visualPrompt: beat.visualPrompt,
+        systemBox: beat.systemBox,
       };
 
       switch (beat.type) {

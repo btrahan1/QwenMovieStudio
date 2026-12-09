@@ -69,6 +69,7 @@ const jsonError = $('json-error');
 const saveBtn = $('save-btn') as HTMLButtonElement;
 const newBtn = $('new-btn') as HTMLButtonElement;
 const aiWriteBtn = $('ai-write-btn') as HTMLButtonElement;
+const bookSkitBtn = $('book-skit-btn') as HTMLButtonElement;
 const engineSelect = $('engine-select') as HTMLSelectElement;
 const renderFormatSelect = $('render-format') as HTMLSelectElement;
 const renderBtn = $('render-btn') as HTMLButtonElement;
@@ -82,6 +83,17 @@ const aiCast = $('ai-cast');
 const aiGenerate = $('ai-generate') as HTMLButtonElement;
 const aiCancel = $('ai-cancel') as HTMLButtonElement;
 const aiError = $('ai-error');
+
+const bookModal = $('book-modal');
+const bookTitleInput = $('book-title') as HTMLInputElement;
+const bookModeSelect = $('book-mode') as HTMLSelectElement;
+const bookCtaInput = $('book-cta') as HTMLInputElement;
+const bookCoverFile = $('book-cover-file') as HTMLInputElement;
+const bookTextFile = $('book-text-file') as HTMLInputElement;
+const bookExcerpt = $('book-excerpt') as HTMLTextAreaElement;
+const bookGenerate = $('book-generate') as HTMLButtonElement;
+const bookCancel = $('book-cancel') as HTMLButtonElement;
+const bookError = $('book-error');
 
 // ---------------------------------------------------------------------------
 // State
@@ -895,6 +907,118 @@ async function generateWithAi(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Book to Skit modal
+// ---------------------------------------------------------------------------
+function initBookModal(): void {
+  bookSkitBtn.addEventListener('click', () => {
+    bookError.textContent = '';
+    bookModal.hidden = false;
+    bookExcerpt.focus();
+  });
+  bookCancel.addEventListener('click', () => {
+    bookModal.hidden = true;
+  });
+  bookModal.addEventListener('click', (e) => {
+    if (e.target === bookModal) bookModal.hidden = true;
+  });
+  bookTextFile.addEventListener('change', async () => {
+    const f = bookTextFile.files?.[0];
+    if (!f) return;
+    bookExcerpt.value = await f.text();
+    if (!bookTitleInput.value.trim()) {
+      bookTitleInput.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    }
+    bookTextFile.value = '';
+  });
+  bookGenerate.addEventListener('click', () => void generateFromBook());
+}
+
+async function generateFromBook(): Promise<void> {
+  bookError.textContent = '';
+  const excerpt = bookExcerpt.value.trim();
+  if (!excerpt) {
+    bookError.textContent = 'Paste a book excerpt (or load a .txt / .md file) first.';
+    return;
+  }
+
+  let coverDataUrl = '';
+  const coverFile = bookCoverFile.files?.[0];
+  if (coverFile) {
+    coverDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('Failed to read cover image'));
+      reader.readAsDataURL(coverFile);
+    });
+  }
+
+  bookGenerate.disabled = true;
+  bookGenerate.textContent = 'Adapting book with Qwen…';
+  setStatus('Adapting book excerpt into a skit…');
+  try {
+    const res = await fetch('/api/llm/book-to-skit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        excerpt,
+        bookTitle: bookTitleInput.value.trim(),
+        mode: bookModeSelect.value,
+        ctaUrl: bookCtaInput.value.trim(),
+        coverDataUrl,
+      }),
+    });
+    const data = (await res.json()) as {
+      screenplay?: Screenplay;
+      suggestedProjectName?: string;
+      error?: string;
+      details?: string[];
+    };
+    if (!res.ok || !data.screenplay) {
+      throw new Error(data.details ? data.details.join('\n') : (data.error ?? `HTTP ${res.status}`));
+    }
+
+    screenplay = data.screenplay;
+    bookModal.hidden = true;
+
+    const base = data.suggestedProjectName || 'book-skit';
+    let name = base;
+    let n = 2;
+    const existing = new Set(Array.from(projectSelect.options).map((o) => o.value));
+    while (existing.has(name)) name = `${base}-${n++}`;
+    currentProject = name;
+
+    jsonEditor.value = JSON.stringify(screenplay, null, 2);
+    jsonError.textContent = '';
+
+    const saveRes = await fetch(`/api/projects/${name}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(screenplay),
+    });
+    if (!saveRes.ok) {
+      const err = await saveRes.json().catch(() => ({ error: saveRes.statusText }));
+      throw new Error(err.details ? err.details.join('\n') : (err.error ?? `save failed: HTTP ${saveRes.status}`));
+    }
+
+    // Default to Talking WebToon + Vertical 9:16 so BookTok renders are one click away!
+    engineSelect.value = 'comfy_talk_webtoon';
+    const vertOpt = Array.from(renderFormatSelect.options).find((o) => /9:16|tiktok|vertical/i.test(o.textContent ?? o.value));
+    if (vertOpt) renderFormatSelect.value = vertOpt.value;
+
+    await loadProjectList();
+    projectSelect.value = name;
+    await rebuildFromScreenplay();
+    setStatus(`Book adapted into "${screenplay.title}" — hit Play or Render MP4 (Talking WebToon)!`);
+  } catch (err) {
+    bookError.textContent = err instanceof Error ? err.message : String(err);
+    setStatus('Book adaptation failed');
+  } finally {
+    bookGenerate.disabled = false;
+    bookGenerate.textContent = '✨ Adapt Book to Skit';
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Render MP4
 // ---------------------------------------------------------------------------
 function initRenderBar(): void {
@@ -987,6 +1111,7 @@ async function boot(): Promise<void> {
   initTransport();
   initTabs();
   initAiModal();
+  initBookModal();
   initRenderBar();
 
   saveBtn.addEventListener('click', () => void saveCurrentProject());

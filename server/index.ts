@@ -29,7 +29,7 @@ const COMFY_CACHE_DIR = join(ROOT, 'cache', 'comfy');
 void ensureAllSfx(SFX_DIR);
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // Static: built studio first, then repo root (html pages in dev), then assets/sets.
 app.use(express.static(join(ROOT, 'dist')));

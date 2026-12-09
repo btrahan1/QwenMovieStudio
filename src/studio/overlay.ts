@@ -30,6 +30,13 @@ export interface MediaOverlayState {
   progress: number;
 }
 
+export interface SystemBoxState {
+  title?: string;
+  body: string;
+  /** 0..1 progress through the beat. */
+  progress: number;
+}
+
 const mediaImgCache = new Map<string, HTMLImageElement>();
 
 function getMediaImage(url: string): HTMLImageElement | null {
@@ -68,9 +75,94 @@ export function drawStudioOverlay(
   caption: CaptionState | null,
   cta: CtaState | null,
   enabled = true,
-  media: MediaOverlayState | null = null
+  media: MediaOverlayState | null = null,
+  systemBox: SystemBoxState | null = null
 ): void {
-  if (!enabled && !cta && !media) return;
+  if (!enabled && !cta && !media && !systemBox) return;
+
+  // ---- 0a. LitRPG Glowing Blue [SYSTEM] Notification Box ----
+  if (systemBox && systemBox.body.trim() && !cta) {
+    const ease = Math.min(1, systemBox.progress / 0.14);
+    const pop = 0.88 + 0.12 * (1 - Math.pow(1 - ease, 3));
+    const isVertical = height > width;
+    const boxW = isVertical ? width * 0.86 : Math.min(width * 0.46, 560);
+    const titleFont = Math.max(13, Math.round(Math.min(width, height) * 0.024));
+    const bodyFont = Math.max(16, Math.round(Math.min(width, height) * 0.032));
+    const padX = Math.round(boxW * 0.06);
+
+    ctx.save();
+    ctx.font = `700 ${bodyFont}px "Segoe UI", system-ui, sans-serif`;
+    // Simple word wrap for system box body
+    const words = systemBox.body.trim().split(/\s+/);
+    const lines: string[] = [];
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(test).width > boxW - padX * 2 && cur) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = test;
+      }
+    }
+    if (cur) lines.push(cur);
+
+    const lineH = Math.round(bodyFont * 1.32);
+    const headerH = Math.round(titleFont * 2.1);
+    const boxH = headerH + lines.length * lineH + Math.round(bodyFont * 1.1);
+    const cx = width / 2;
+    const cy = isVertical ? height * 0.17 : height * 0.19;
+
+    ctx.globalAlpha = ease;
+    ctx.translate(cx, cy);
+    ctx.scale(pop, pop);
+
+    // Holographic dark-blue glass background + cyan neon outer glow
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.72)';
+    ctx.shadowBlur = 26;
+    const bgGrad = ctx.createLinearGradient(0, -boxH / 2, 0, boxH / 2);
+    bgGrad.addColorStop(0, 'rgba(8, 28, 64, 0.92)');
+    bgGrad.addColorStop(1, 'rgba(6, 16, 40, 0.94)');
+    ctx.fillStyle = bgGrad;
+    drawRoundedRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 14);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Double sci-fi/LitRPG border
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#38bdf8';
+    drawRoundedRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 14);
+    ctx.stroke();
+
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+    drawRoundedRect(ctx, -boxW / 2 + 5, -boxH / 2 + 5, boxW - 10, boxH - 10, 10);
+    ctx.stroke();
+
+    // Header bar
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    drawRoundedRect(ctx, -boxW / 2 + 6, -boxH / 2 + 6, boxW - 12, headerH - 4, 8);
+    ctx.fill();
+
+    ctx.font = `800 ${titleFont}px "Segoe UI", system-ui, sans-serif`;
+    ctx.fillStyle = '#7dd3fc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const headerTxt = `◆ ${(systemBox.title || 'SYSTEM NOTIFICATION').toUpperCase()} ◆`;
+    ctx.fillText(headerTxt, 0, -boxH / 2 + headerH / 2 + 4);
+
+    // Body lines
+    ctx.font = `800 ${bodyFont}px "Segoe UI", system-ui, sans-serif`;
+    ctx.fillStyle = '#f0f9ff';
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.6)';
+    ctx.shadowBlur = 8;
+    const startY = -boxH / 2 + headerH + Math.round(bodyFont * 0.85);
+    lines.forEach((ln, idx) => {
+      ctx.fillText(ln, 0, startY + idx * lineH);
+    });
+
+    ctx.restore();
+  }
 
   // ---- 0. Product Screenshot Showcase Card (Picture-in-Picture / Top Card) ----
   if (media && media.imageUrl && !cta) {

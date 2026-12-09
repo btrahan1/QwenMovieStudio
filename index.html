@@ -214,6 +214,7 @@
       <button id="save-btn" title="Save the current screenplay to disk">Save</button>
       <button id="new-btn" title="Create a new project">New</button>
       <button id="ai-write-btn" title="Write a screenplay with the local LLM">&#10024; Write with AI</button>
+      <button id="book-skit-btn" title="Turn a book excerpt or chapter into an animated skit / TikTok Book Trailer">&#128214; Book to Skit</button>
       <select id="engine-select" title="Render Engine (3D VRM or local ComfyUI)">
         <option value="vrm">3D VRM Stage</option>
         <option value="comfy_photo">ComfyUI · Photorealistic</option>
@@ -309,6 +310,49 @@
         <button id="ai-cancel">Cancel</button>
       </div>
       <div id="ai-error"></div>
+    </div>
+  </div>
+
+  <div id="book-modal" class="modal-backdrop" hidden>
+    <div class="modal-box ai-box" style="width: min(640px, 95vw);">
+      <h3>&#128214; Book to Skit (LitRPG / Novel Adapter)</h3>
+      <div class="ai-row">
+        <div>
+          <label class="field" for="book-title">Book Title (optional)</label>
+          <input type="text" id="book-title" placeholder="e.g. Dungeon Desk Jockey" />
+        </div>
+        <div>
+          <label class="field" for="book-mode">Format</label>
+          <select id="book-mode">
+            <option value="tiktok_hook">TikTok Book Hook (30–55s Cliffhanger)</option>
+            <option value="episode">Animated Episode Scene (60–120s)</option>
+          </select>
+        </div>
+      </div>
+      <div class="ai-row">
+        <div>
+          <label class="field" for="book-cta">CTA Tagline / URL</label>
+          <input type="text" id="book-cta" value="Available on Kindle Unlimited" />
+        </div>
+        <div>
+          <label class="field" for="book-cover-file">Book Cover (optional PNG/JPG)</label>
+          <input type="file" id="book-cover-file" accept="image/*" style="font-size:12px;" />
+        </div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <label class="field" for="book-excerpt" style="margin-bottom:0;">Paste Book Excerpt / Chapter Scene</label>
+        <label style="font-size:12px; color:var(--accent); cursor:pointer; margin-top:6px;">
+          &#128196; Load .txt / .md file
+          <input type="file" id="book-text-file" accept=".txt,.md,text/plain" hidden />
+        </label>
+      </div>
+      <textarea id="book-excerpt" spellcheck="false" style="min-height:170px;"
+        placeholder="Paste 2 to 8 paragraphs from your book here! Local Qwen will extract the cast with locked visual descriptions, assign Narrator + character voices, add glowing blue LitRPG [SYSTEM] popups, and generate a ready-to-render WebToon / Talking Sonic screenplay."></textarea>
+      <div class="ai-actions">
+        <button id="book-generate" class="primary">&#10024; Adapt Book to Skit</button>
+        <button id="book-cancel">Cancel</button>
+      </div>
+      <div id="book-error" style="color:#ff7b7b; font-size:12px; white-space:pre-wrap;"></div>
     </div>
   </div>
 
