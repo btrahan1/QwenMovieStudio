@@ -17,7 +17,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const PROJECTS_DIR = join(ROOT, 'projects');
 
-const VALID_BEAT_TYPES = new Set(['shot', 'line', 'action', 'pause', 'emotion', 'sfx', 'title', 'move']);
+const VALID_BEAT_TYPES = new Set(['shot', 'line', 'action', 'pause', 'emotion', 'sfx', 'title', 'move', 'cta']);
 const VALID_EMOTIONS = new Set(['neutral', 'happy', 'angry', 'sad', 'surprised', 'relaxed']);
 
 export interface ScreenplayValidation {

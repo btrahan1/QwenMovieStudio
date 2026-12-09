@@ -251,12 +251,45 @@ function normalizeScreenplay(sp: Record<string, unknown>, fallbackCastIds: strin
     s.set = repairSet(s.set, idea);
     s.lighting = repairLighting(s.lighting, idea);
     const beats = Array.isArray(s.beats) ? (s.beats as Array<Record<string, unknown>>) : [];
+    const firstCastId = (out.cast as Array<Record<string, unknown>>)[0]?.id as string | undefined;
+    const VALID_TYPES = new Set(['shot', 'line', 'action', 'pause', 'emotion', 'sfx', 'title', 'move', 'cta']);
     s.beats = beats.map((b) => {
       const beat = { ...b };
+      // Repair common LLM-invented beat types (e.g. narration, dialogue, sound, end_card, system)
+      const rawType = typeof beat.type === 'string' ? beat.type.toLowerCase().trim() : '';
+      if (rawType === 'narration' || rawType === 'narrator' || rawType === 'dialogue' || rawType === 'speech') {
+        beat.type = 'line';
+      } else if (rawType === 'sound' || rawType === 'audio') {
+        beat.type = 'sfx';
+      } else if (rawType === 'end_card' || rawType === 'endcard' || rawType === 'outro' || rawType === 'card') {
+        beat.type = 'cta';
+      } else if (rawType === 'system' || rawType === 'systembox' || rawType === 'notification') {
+        beat.type = 'pause';
+        if (typeof beat.seconds !== 'number') beat.seconds = 2.2;
+        if (!beat.systemBox && typeof beat.text === 'string') {
+          beat.systemBox = { title: 'SYSTEM NOTIFICATION', body: beat.text };
+        }
+      } else if (!VALID_TYPES.has(rawType)) {
+        if (typeof beat.text === 'string' && beat.text.trim()) beat.type = 'line';
+        else return null;
+      } else {
+        beat.type = rawType;
+      }
+
+      if (beat.type === 'line') {
+        if (typeof beat.text !== 'string' || !beat.text.trim()) return null;
+        if (typeof beat.who !== 'string' || !validCastIds.has(beat.who)) {
+          beat.who = validCastIds.has('narrator') ? 'narrator' : (firstCastId ?? 'c1');
+        }
+      }
+      if (beat.type === 'action' && (typeof beat.who !== 'string' || !validCastIds.has(beat.who))) {
+        beat.who = firstCastId ?? 'c1';
+      }
       if (typeof beat.emotion === 'string' && !VALID_EMOTIONS.includes(beat.emotion)) beat.emotion = 'neutral';
       if (typeof beat.gesture === 'string' && !VALID_GESTURES.includes(beat.gesture)) delete beat.gesture;
       if (typeof beat.camera === 'string' && !VALID_SHOTS.includes(beat.camera)) beat.camera = 'auto';
       if (beat.type === 'pause' && typeof beat.seconds !== 'number') beat.seconds = 0.5;
+      if (beat.type === 'cta' && typeof beat.seconds !== 'number') beat.seconds = 4.0;
       if (beat.type === 'move') {
         // Repair/validate move beats: need a known cast id + a [x, 0, z] target.
         const to = beat.to;
