@@ -82,7 +82,12 @@ function describeCastMember(sp: Screenplay, castId?: string): string {
   return `${base}${costumeDesc}${posture}`;
 }
 
-function buildBeatPrompt(mode: ComfyStyleMode, sp: Screenplay, beat: TimelineBeat): string {
+function buildBeatPrompt(
+  mode: ComfyStyleMode,
+  sp: Screenplay,
+  beat: TimelineBeat,
+  inheritedEnv?: string
+): string {
   const isPhoto = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
   const isTalking = mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon';
   const style = isPhoto
@@ -95,10 +100,12 @@ function buildBeatPrompt(mode: ComfyStyleMode, sp: Screenplay, beat: TimelineBea
     return `${style}, ${beat.visualPrompt.trim()}, dramatic cinematic composition, high detail, no text, no subtitles, no UI`;
   }
 
-  const scene = sp.scenes[0];
-  const setDesc = scene?.customSet?.name
-    ? `${scene.customSet.name} interior`
-    : (SET_DESCRIPTIONS[beat.set ?? scene?.set ?? 'office_day'] ?? 'modern cinematic interior');
+  const scene = sp.scenes.find((s) => s.id === beat.sceneId) ?? sp.scenes[0];
+  const setDesc = beat.setting?.trim()
+    || scene?.setting?.trim()
+    || (inheritedEnv ? `the exact same environment: ${inheritedEnv}` : '')
+    || (scene?.customSet?.name ? `${scene.customSet.name} interior` : '')
+    || (SET_DESCRIPTIONS[beat.set ?? scene?.set ?? 'office_day'] ?? 'modern cinematic interior');
 
   const emotion = beat.emotion ?? 'neutral';
   // For Sonic audio-driven talking portraits, frame head-and-shoulders clearly facing camera!
@@ -118,7 +125,7 @@ function buildBeatPrompt(mode: ComfyStyleMode, sp: Screenplay, beat: TimelineBea
     neutral: 'natural conversational expression',
   };
 
-  return `${style}, ${shot} of ${actor}, ${emotionCue[emotion] ?? emotionCue.neutral}, set in a ${setDesc}, high detail, no text, no subtitles`;
+  return `${style}, ${shot} of ${actor}, ${emotionCue[emotion] ?? emotionCue.neutral}, background setting is ${setDesc}, high detail, no text, no subtitles`;
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -199,13 +206,23 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
     const beatTalkClips = new Map<number, { frames: HTMLImageElement[]; fps: number }>();
     let firstImage: HTMLImageElement | null = null;
 
+    let lastVisualEnv = '';
+    let lastSceneId: string | undefined = undefined;
+
     for (let i = 0; i < lineBeats.length; i++) {
       if (cancelled) return null;
       const b = lineBeats[i];
+      if (b.sceneId !== lastSceneId) {
+        lastSceneId = b.sceneId;
+        // Keep lastVisualEnv across scene transition only if the new scene hasn't established one yet
+      }
+      if (b.visualPrompt && b.visualPrompt.trim()) {
+        lastVisualEnv = b.visualPrompt.trim().slice(0, 220);
+      }
       statusEl.textContent = `Pass 1/2 — Generating AI shot ${i + 1} / ${lineBeats.length} via Flux…`;
       bar.style.width = `${Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))}%`;
 
-      const prompt = buildBeatPrompt(mode, screenplay, b);
+      const prompt = buildBeatPrompt(mode, screenplay, b, lastVisualEnv);
       // Lock the seed per speaking character (or per beat for custom visualPrompt scene illustrations!)
       const seedKey = b.visualPrompt
         ? `${projectName}:scene:${b.index}`

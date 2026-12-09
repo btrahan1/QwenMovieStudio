@@ -68,6 +68,8 @@ export interface ScreenplayBeat {
 export interface ScreenplayScene {
   id: string;
   set?: string;
+  /** Optional rich visual environment description for ComfyUI (e.g. "wood-paneled basement dojo", "floating marble cloud sect"). */
+  setting?: string;
   customSet?: SetDef;
   lighting?: string;
   music?: string | null;
@@ -119,6 +121,8 @@ export interface TimelineBeat {
   mediaLabel?: string;
   visualPrompt?: string;
   systemBox?: SystemBoxDef;
+  setting?: string;
+  sceneId?: string;
 }
 
 export interface Timeline {
@@ -222,6 +226,8 @@ export function buildTimeline(
         mediaLabel: beat.mediaLabel,
         visualPrompt: beat.visualPrompt,
         systemBox: beat.systemBox,
+        setting: scene.setting,
+        sceneId: scene.id,
       };
 
       switch (beat.type) {

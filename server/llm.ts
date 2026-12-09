@@ -647,6 +647,7 @@ export function createLlmRouter(): Router {
       '    {',
       '      "id": "s1",',
       '      "set": "street_night",',
+      '      "setting": "rich visual description of THIS scene location & atmosphere (e.g. cramped wood-paneled suburban basement dojo with hanging bare bulb, OR circular white marble platform floating above golden clouds)",',
       '      "lighting": "moody",',
       '      "staging": { "hero": { "pos": [-0.7, 0, 0], "face": "camera" } },',
       '      "beats": [',
