@@ -87,6 +87,8 @@ const aiError = $('ai-error');
 const bookModal = $('book-modal');
 const bookTitleInput = $('book-title') as HTMLInputElement;
 const bookModeSelect = $('book-mode') as HTMLSelectElement;
+const bookFormatSelect = $('book-format') as HTMLSelectElement;
+const bookEngineSelect = $('book-engine') as HTMLSelectElement;
 const bookCtaInput = $('book-cta') as HTMLInputElement;
 const bookCoverFile = $('book-cover-file') as HTMLInputElement;
 const bookTextFile = $('book-text-file') as HTMLInputElement;
@@ -1000,15 +1002,15 @@ async function generateFromBook(): Promise<void> {
       throw new Error(err.details ? err.details.join('\n') : (err.error ?? `save failed: HTTP ${saveRes.status}`));
     }
 
-    // Default to Talking WebToon + Vertical 9:16 so BookTok renders are one click away!
-    engineSelect.value = 'comfy_talk_webtoon';
-    const vertOpt = Array.from(renderFormatSelect.options).find((o) => /9:16|tiktok|vertical/i.test(o.textContent ?? o.value));
-    if (vertOpt) renderFormatSelect.value = vertOpt.value;
+    // Apply the user's chosen Engine & Aspect Ratio (defaults to Fast WebToon + chosen aspect!)
+    engineSelect.value = bookEngineSelect.value || 'comfy_webtoon';
+    const chosenFmt = Array.from(renderFormatSelect.options).find((o) => o.value === bookFormatSelect.value);
+    if (chosenFmt) renderFormatSelect.value = chosenFmt.value;
 
     await loadProjectList();
     projectSelect.value = name;
     await rebuildFromScreenplay();
-    setStatus(`Book adapted into "${screenplay.title}" — hit Play or Render MP4 (Talking WebToon)!`);
+    setStatus(`Book adapted into "${screenplay.title}" — hit Play or Render MP4!`);
   } catch (err) {
     bookError.textContent = err instanceof Error ? err.message : String(err);
     setStatus('Book adaptation failed');

@@ -227,66 +227,97 @@ export function drawStudioOverlay(
     caption = null;
   }
 
-  // ---- 1. Kinetic TikTok Captions ----
+  // ---- 1. Kinetic TikTok Captions (auto-wrapped + auto-scaled so text NEVER clips on 9:16!) ----
   if (caption && caption.text.trim()) {
     const words = caption.text.trim().split(/\s+/);
     const activeIdx = Math.min(words.length - 1, Math.max(0, Math.floor(caption.progress * words.length)));
-    // Show a punchy 4-word rolling window (CapCut / Hormozi style)
-    const winSize = height > width ? 4 : 6;
+    const isVertical = height > width;
+    // Show a punchy rolling window (CapCut / Hormozi style)
+    const winSize = isVertical ? 4 : 6;
     const winStart = Math.floor(activeIdx / winSize) * winSize;
     const visible = words.slice(winStart, winStart + winSize);
     const localActive = activeIdx - winStart;
 
-    const baseFont = Math.round(Math.min(width, height) * (height > width ? 0.068 : 0.062));
+    const maxLineW = width * 0.84;
+    let baseFont = Math.round(Math.min(width, height) * (isVertical ? 0.062 : 0.058));
     ctx.save();
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
 
-    // Measure total line width
+    // Ensure even the widest single word fits cleanly inside maxLineW (with 1.12x active pop headroom)
     ctx.font = `900 ${baseFont}px "Segoe UI", Impact, system-ui, sans-serif`;
-    const spaceW = ctx.measureText(' ').width * 1.15;
-    const widths = visible.map((w) => ctx.measureText(w.toUpperCase()).width);
-    const totalW = widths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, visible.length - 1);
+    const maxSingleW = Math.max(...visible.map((w) => ctx.measureText(w.toUpperCase()).width), 1);
+    if (maxSingleW * 1.12 > maxLineW) {
+      baseFont = Math.max(20, Math.floor(baseFont * (maxLineW / (maxSingleW * 1.12))));
+      ctx.font = `900 ${baseFont}px "Segoe UI", Impact, system-ui, sans-serif`;
+    }
 
-    const centerY = height * (height > width ? 0.78 : 0.84);
-    let cursorX = (width - totalW) / 2;
+    const spaceW = ctx.measureText(' ').width * 1.12;
+    const wordWidths = visible.map((w) => ctx.measureText(w.toUpperCase()).width);
 
-    // Optional speaker pill just above the caption
+    // Wrap visible words into 1 or 2 balanced lines that strictly stay within maxLineW
+    interface CapWord { text: string; width: number; isActive: boolean; }
+    const lines: CapWord[][] = [];
+    let curLine: CapWord[] = [];
+    let curW = 0;
+    for (let i = 0; i < visible.length; i++) {
+      const item: CapWord = { text: visible[i].toUpperCase(), width: wordWidths[i], isActive: i === localActive };
+      const addW = curLine.length === 0 ? item.width : spaceW + item.width;
+      if (curLine.length > 0 && (curW + addW) * 1.06 > maxLineW) {
+        lines.push(curLine);
+        curLine = [item];
+        curW = item.width;
+      } else {
+        curLine.push(item);
+        curW += addW;
+      }
+    }
+    if (curLine.length > 0) lines.push(curLine);
+
+    const lineGap = Math.round(baseFont * 1.24);
+    const blockH = lines.length * lineGap;
+    const centerY = height * (isVertical ? 0.77 : 0.83);
+    const firstLineY = centerY - (blockH - lineGap) / 2;
+
+    // Optional speaker pill just above the top caption line
     if (caption.speaker) {
       const pillFont = Math.round(baseFont * 0.38);
       ctx.font = `800 ${pillFont}px "Segoe UI", system-ui, sans-serif`;
       const label = caption.speaker.toUpperCase();
-      const pw = ctx.measureText(label).width + pillFont * 1.4;
+      const pw = Math.min(maxLineW, ctx.measureText(label).width + pillFont * 1.4);
       const ph = pillFont * 1.7;
+      const pillY = firstLineY - baseFont * 1.05;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-      drawRoundedRect(ctx, width / 2 - pw / 2, centerY - baseFont * 1.15 - ph / 2, pw, ph, ph / 2);
+      drawRoundedRect(ctx, width / 2 - pw / 2, pillY - ph / 2, pw, ph, ph / 2);
       ctx.fill();
       ctx.fillStyle = '#e2e8f0';
-      ctx.fillText(label, width / 2, centerY - baseFont * 1.15 + 1);
+      ctx.fillText(label, width / 2, pillY + 1, pw - pillFont * 0.8);
     }
 
-    // Draw each word; the currently spoken word pops slightly larger in bright yellow!
-    for (let i = 0; i < visible.length; i++) {
-      const word = visible[i].toUpperCase();
-      const w = widths[i];
-      const cx = cursorX + w / 2;
-      const isActive = i === localActive;
+    // Draw each wrapped line centered; the currently spoken word pops in bright yellow!
+    lines.forEach((line, li) => {
+      const lineW = line.reduce((a, b) => a + b.width, 0) + spaceW * Math.max(0, line.length - 1);
+      let cursorX = (width - lineW) / 2;
+      const ly = firstLineY + li * lineGap;
 
-      ctx.save();
-      ctx.translate(cx, centerY);
-      const pop = isActive ? 1.12 : 1.0;
-      ctx.scale(pop, pop);
-      ctx.font = `900 ${baseFont}px "Segoe UI", Impact, system-ui, sans-serif`;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = Math.max(6, baseFont * 0.18);
-      ctx.strokeStyle = '#090b10';
-      ctx.strokeText(word, 0, 0);
-      ctx.fillStyle = isActive ? '#fde047' : '#ffffff';
-      ctx.fillText(word, 0, 0);
-      ctx.restore();
+      for (const item of line) {
+        const cx = cursorX + item.width / 2;
+        ctx.save();
+        ctx.translate(cx, ly);
+        const pop = item.isActive ? 1.12 : 1.0;
+        ctx.scale(pop, pop);
+        ctx.font = `900 ${baseFont}px "Segoe UI", Impact, system-ui, sans-serif`;
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(6, baseFont * 0.18);
+        ctx.strokeStyle = '#090b10';
+        ctx.strokeText(item.text, 0, 0);
+        ctx.fillStyle = item.isActive ? '#fde047' : '#ffffff';
+        ctx.fillText(item.text, 0, 0);
+        ctx.restore();
 
-      cursorX += w + spaceW;
-    }
+        cursorX += item.width + spaceW;
+      }
+    });
     ctx.restore();
   }
 
@@ -335,18 +366,19 @@ export function drawStudioOverlay(
     ctx.fillStyle = '#0f172a';
     ctx.fillText(badgeText, 0, -cardH * 0.34 + 1);
 
-    // Main title
-    const titleFont = Math.round(minDim * 0.082);
+    // Main title (clamped to card width so long book titles never overflow)
+    const maxCardTextW = cardW * 0.86;
+    const titleFont = Math.round(minDim * 0.078);
     ctx.font = `900 ${titleFont}px "Segoe UI", system-ui, sans-serif`;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(cta.title, 0, -cardH * 0.04);
+    ctx.fillText(cta.title, 0, -cardH * 0.04, maxCardTextW);
 
     // Subtitle
     if (cta.subtitle) {
       const subFont = Math.round(minDim * 0.036);
       ctx.font = `600 ${subFont}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(cta.subtitle, 0, cardH * 0.17);
+      ctx.fillText(cta.subtitle, 0, cardH * 0.17, maxCardTextW);
     }
 
     // URL pill
@@ -359,7 +391,7 @@ export function drawStudioOverlay(
       drawRoundedRect(ctx, -uw / 2, cardH * 0.35 - uh / 2, uw, uh, 14);
       ctx.fill();
       ctx.fillStyle = '#38bdf8';
-      ctx.fillText(cta.url, 0, cardH * 0.35 + 1);
+      ctx.fillText(cta.url, 0, cardH * 0.35 + 1, uw - urlFont * 0.9);
     }
 
     ctx.restore();
