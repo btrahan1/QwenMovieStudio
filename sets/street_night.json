@@ -1,0 +1,20 @@
+{
+  "id": "street_night",
+  "name": "Street (Night)",
+  "floor": { "color": "#2a2d33", "roughness": 0.5 },
+  "walls": {
+    "back": { "color": "#1a1d24", "z": -4.0 },
+    "left": { "color": "#161920", "x": -5.0 },
+    "right": { "color": "#161920", "x": 5.0 }
+  },
+  "props": [
+    { "type": "streetlight", "pos": [-2.8, 0, -1.8], "rot": [0, 0, 0] },
+    { "type": "streetlight", "pos": [2.8, 0, -1.8], "rot": [0, 3.14159, 0] },
+    { "type": "bench", "pos": [0, 0, -2.6], "rot": [0, 0, 0] },
+    { "type": "crate", "pos": [-3.8, 0, -0.8], "rot": [0, 0.4, 0] },
+    { "type": "crate", "pos": [-3.4, 0, -0.4], "rot": [0, -0.2, 0] },
+    { "type": "building", "pos": [-4.5, 0, -3.8], "rot": [0, 0, 0] },
+    { "type": "building", "pos": [4.5, 0, -3.8], "rot": [0, 0, 0] }
+  ],
+  "defaultLighting": "neon"
+}

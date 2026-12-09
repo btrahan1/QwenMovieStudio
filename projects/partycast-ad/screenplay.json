@@ -1,0 +1,96 @@
+{
+  "title": "Family Game Night Upgraded (PartyCast Ad)",
+  "format": { "aspect": "9:16", "width": 1080, "height": 1920, "fps": 30 },
+  "cast": [
+    { "id": "alex", "character": "avatar_c", "voice": "am_michael", "name": "Alex" },
+    { "id": "sam", "character": "avatar_a", "voice": "af_nova", "name": "Sam" },
+    { "id": "maya", "character": "avatar_b", "voice": "af_bella", "name": "Maya" }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "set": "living_room",
+      "customSet": {
+        "id": "partycast_living_room",
+        "name": "Living Room (PartyCast TV)",
+        "floor": { "color": "#7b5e47", "roughness": 0.85 },
+        "walls": {
+          "back": { "color": "#2f3545", "z": -2.8 },
+          "left": { "color": "#282e3d", "x": -4.2 },
+          "right": { "color": "#282e3d", "x": 4.2 }
+        },
+        "props": [
+          {
+            "type": "tv",
+            "pos": [0, 1.55, -2.7],
+            "scale": [1.85, 1.85, 1],
+            "image": "/projects/partycast-ad/media/partycast-tv.png"
+          },
+          { "type": "couch", "pos": [0, 0, -1.65], "color": "#3d4c63" },
+          { "type": "lamp", "pos": [-2.3, 0, -2.2] },
+          { "type": "plant", "pos": [2.4, 0, -2.2] },
+          { "type": "bookshelf", "pos": [-3.4, 0, -2.4] }
+        ],
+        "defaultLighting": "sitcom"
+      },
+      "lighting": "sitcom",
+      "music": null,
+      "staging": {
+        "alex": { "pos": [-0.95, 0, 0.15], "face": "sam" },
+        "sam": { "pos": [0.05, 0, -0.1], "face": "alex" },
+        "maya": { "pos": [1.05, 0, 0.15], "face": "sam" }
+      },
+      "beats": [
+        { "type": "shot", "camera": "two_shot" },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "sad",
+          "anim": "sad",
+          "text": "Please tell me we are NOT playing Monopoly again for Christmas.",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "record_scratch", "seconds": 0.4 },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "happy",
+          "anim": "clapping",
+          "text": "Way better! Scan the TV with your phone — we're playing PartyCast!",
+          "camera": "two_shot",
+          "media": "/projects/partycast-ad/media/partycast-tv.png",
+          "mediaLabel": "LIVE ON YOUR TV · PARTYCAST"
+        },
+        { "type": "sfx", "name": "ding", "seconds": 0.45 },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "surprised",
+          "anim": "surprised",
+          "text": "Wait... our phones are the controllers, AND a live 3D AI Dungeon Master runs the whole quest?!",
+          "camera": "close_up",
+          "media": "/projects/partycast-ad/media/partycast-tv.png",
+          "mediaLabel": "3D AI DUNGEON MASTER"
+        },
+        { "type": "sfx", "name": "vine_boom", "seconds": 0.5 },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "happy",
+          "anim": "jump",
+          "text": "Hold on — I just rolled a nat-twenty and adopted a goblin! Best Christmas ever!",
+          "camera": "two_shot"
+        },
+        { "type": "sfx", "name": "rimshot", "seconds": 0.6 },
+        {
+          "type": "cta",
+          "title": "PartyCast",
+          "subtitle": "Your TV + Phones + Local 3D AI Dungeon Master",
+          "url": "github.com/btrahan1/PartyCast",
+          "badge": "FREE · LINK IN BIO",
+          "seconds": 3.5
+        }
+      ]
+    }
+  ]
+}

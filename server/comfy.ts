@@ -1,0 +1,389 @@
+/**
+ * Local ComfyUI HTTP bridge for Photorealistic & WebToon rendering modes.
+ *
+ * Talks to ComfyUI at http://127.0.0.1:8188 (override with COMFY_URL),
+ * submits a Flux.1-schnell (or SDXL) workflow, caches generated PNGs under
+ * cache/comfy/<hash>.png so re-renders are instant, and serves them back.
+ */
+import { Router } from 'express';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(__dirname, '..');
+const COMFY_CACHE = join(ROOT, 'cache', 'comfy');
+const COMFY_INPUT_DIR = process.env.COMFY_INPUT_DIR ?? 'C:\\Projects\\ComfyUI\\input';
+const COMFY_URL = (process.env.COMFY_URL ?? 'http://127.0.0.1:8188').replace(/\/$/, '');
+
+async function fetchComfyCheckpoints(): Promise<string[]> {
+  try {
+    const res = await fetch(`${COMFY_URL}/object_info/CheckpointLoaderSimple`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      CheckpointLoaderSimple?: { input?: { required?: { ckpt_name?: [string[]] } } };
+    };
+    return data?.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0] ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function buildWorkflow(opts: {
+  ckpt: string;
+  prompt: string;
+  negativePrompt: string;
+  width: number;
+  height: number;
+  seed: number;
+  steps: number;
+  cfg: number;
+}): Record<string, unknown> {
+  // Align dimensions to multiples of 64 for Flux/SDXL latent compatibility.
+  const w = Math.max(512, Math.round(opts.width / 64) * 64);
+  const h = Math.max(512, Math.round(opts.height / 64) * 64);
+  const isFlux = /flux/i.test(opts.ckpt);
+
+  return {
+    '1': {
+      class_type: 'CheckpointLoaderSimple',
+      inputs: { ckpt_name: opts.ckpt },
+    },
+    '2': {
+      class_type: 'CLIPTextEncode',
+      inputs: { text: opts.prompt, clip: ['1', 1] },
+    },
+    '3': {
+      class_type: 'CLIPTextEncode',
+      inputs: { text: isFlux ? '' : opts.negativePrompt, clip: ['1', 1] },
+    },
+    '4': {
+      class_type: 'EmptyLatentImage',
+      inputs: { width: w, height: h, batch_size: 1 },
+    },
+    '5': {
+      class_type: 'KSampler',
+      inputs: {
+        seed: opts.seed,
+        steps: opts.steps,
+        cfg: isFlux ? 1.0 : opts.cfg,
+        sampler_name: 'euler',
+        scheduler: isFlux ? 'simple' : 'normal',
+        denoise: 1.0,
+        model: ['1', 0],
+        positive: ['2', 0],
+        negative: ['3', 0],
+        latent_image: ['4', 0],
+      },
+    },
+    '6': {
+      class_type: 'VAEDecode',
+      inputs: { samples: ['5', 0], vae: ['1', 2] },
+    },
+    '7': {
+      class_type: 'SaveImage',
+      inputs: { filename_prefix: 'qwen_movie_studio', images: ['6', 0] },
+    },
+  };
+}
+
+export function createComfyRouter(): Router {
+  const router = Router();
+
+  router.get('/status', async (_req, res) => {
+    const checkpoints = await fetchComfyCheckpoints();
+    if (checkpoints.length === 0) {
+      // Distinguish between "ComfyUI offline" and "ComfyUI online, no checkpoints yet"
+      try {
+        const ping = await fetch(`${COMFY_URL}/system_stats`, { signal: AbortSignal.timeout(2000) });
+        if (ping.ok) {
+          res.json({ online: true, url: COMFY_URL, checkpoints: [] });
+          return;
+        }
+      } catch {
+        // offline
+      }
+      res.json({ online: false, url: COMFY_URL, checkpoints: [] });
+      return;
+    }
+    res.json({ online: true, url: COMFY_URL, checkpoints });
+  });
+
+  router.post('/frame', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const negativePrompt = typeof body.negativePrompt === 'string'
+      ? body.negativePrompt
+      : 'blurry, distorted face, extra fingers, watermark, text, low quality';
+    const width = typeof body.width === 'number' ? body.width : 768;
+    const height = typeof body.height === 'number' ? body.height : 1344;
+    const seed = typeof body.seed === 'number' ? Math.floor(body.seed) : 42;
+    const requestedCkpt = typeof body.checkpoint === 'string' ? body.checkpoint : '';
+
+    if (!prompt) {
+      res.status(400).json({ error: 'prompt is required' });
+      return;
+    }
+
+    try {
+      const checkpoints = await fetchComfyCheckpoints();
+      if (checkpoints.length === 0) {
+        res.status(503).json({
+          error: `ComfyUI at ${COMFY_URL} is offline or has no checkpoints in models/checkpoints/.`,
+        });
+        return;
+      }
+      const ckpt = requestedCkpt && checkpoints.includes(requestedCkpt)
+        ? requestedCkpt
+        : (checkpoints.find((c) => /flux.*schnell/i.test(c)) ?? checkpoints[0]);
+      const isFlux = /flux/i.test(ckpt);
+      const steps = typeof body.steps === 'number' ? body.steps : (isFlux ? 4 : 20);
+      const cfg = typeof body.cfg === 'number' ? body.cfg : (isFlux ? 1.0 : 7.0);
+
+      const key = createHash('sha1')
+        .update(`${ckpt}|${width}x${height}|${seed}|${steps}|${prompt}`)
+        .digest('hex')
+        .slice(0, 20);
+      await mkdir(COMFY_CACHE, { recursive: true });
+      const outPath = join(COMFY_CACHE, `${key}.png`);
+      const imageUrl = `/cache/comfy/${key}.png`;
+
+      if (existsSync(outPath)) {
+        res.json({ imageUrl, cached: true, checkpoint: ckpt });
+        return;
+      }
+
+      const workflow = buildWorkflow({ ckpt, prompt, negativePrompt, width, height, seed, steps, cfg });
+      const qRes = await fetch(`${COMFY_URL}/prompt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: workflow }),
+      });
+      if (!qRes.ok) {
+        const txt = await qRes.text();
+        res.status(502).json({ error: `ComfyUI rejected prompt: ${txt.slice(0, 300)}` });
+        return;
+      }
+      const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
+
+      // Poll /history/<promptId> until SaveImage produces an output (up to 4 minutes).
+      let imgMeta: { filename: string; subfolder: string; type: string } | null = null;
+      const deadline = Date.now() + 240_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 800));
+        const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
+        if (!hRes.ok) continue;
+        const hist = (await hRes.json()) as Record<string, {
+          outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
+        }>;
+        const entry = hist[promptId];
+        if (!entry?.outputs) continue;
+        for (const nodeOut of Object.values(entry.outputs)) {
+          if (nodeOut.images && nodeOut.images.length > 0) {
+            imgMeta = nodeOut.images[0];
+            break;
+          }
+        }
+        if (imgMeta) break;
+      }
+
+      if (!imgMeta) {
+        res.status(504).json({ error: 'Timed out waiting for ComfyUI frame generation.' });
+        return;
+      }
+
+      const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(imgMeta.filename)}&subfolder=${encodeURIComponent(imgMeta.subfolder)}&type=${encodeURIComponent(imgMeta.type)}`;
+      const imgRes = await fetch(viewUrl);
+      if (!imgRes.ok) throw new Error(`Failed to fetch image from ComfyUI: HTTP ${imgRes.status}`);
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      await writeFile(outPath, buf);
+
+      res.json({ imageUrl, cached: false, checkpoint: ckpt });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post('/interrupt', async (_req, res) => {
+    try {
+      await fetch(`${COMFY_URL}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(3000) });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- Stage 2: Audio-driven talking portrait via ComfyUI_Sonic ----
+  router.post('/talk', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : '';
+    const wavUrl = typeof body.wavUrl === 'string' ? body.wavUrl : '';
+    const durationSec = typeof body.durationSec === 'number' ? Math.max(0.5, Math.min(30, body.durationSec)) : 4.0;
+    const seed = typeof body.seed === 'number' ? Math.floor(body.seed) : 42;
+    const steps = typeof body.steps === 'number' ? Math.max(6, Math.min(40, Math.floor(body.steps))) : 10;
+    const minRes = typeof body.minResolution === 'number' ? Math.max(256, Math.min(768, Math.floor(body.minResolution))) : 384;
+
+    if (!imageUrl || !wavUrl) {
+      res.status(400).json({ error: 'imageUrl and wavUrl are required' });
+      return;
+    }
+
+    try {
+      const localImg = join(ROOT, imageUrl.replace(/^\//, ''));
+      const localWav = join(ROOT, wavUrl.replace(/^\//, ''));
+      if (!existsSync(localImg) || !existsSync(localWav)) {
+        res.status(404).json({ error: 'Source image or WAV file not found on disk.' });
+        return;
+      }
+
+      const key = createHash('sha1')
+        .update(`sonic|${imageUrl}|${wavUrl}|${durationSec.toFixed(2)}|${seed}|${steps}|${minRes}`)
+        .digest('hex')
+        .slice(0, 20);
+      const outDir = join(COMFY_CACHE, 'talk', key);
+      if (existsSync(outDir)) {
+        const existing = (await readdir(outDir)).filter((f) => f.endsWith('.png')).sort();
+        if (existing.length > 0) {
+          res.json({
+            frameUrls: existing.map((f) => `/cache/comfy/talk/${key}/${f}`),
+            fps: 25,
+            cached: true,
+          });
+          return;
+        }
+      }
+
+      // Copy source portrait + Kokoro WAV into ComfyUI's input/ folder.
+      await mkdir(COMFY_INPUT_DIR, { recursive: true });
+      const imgInName = `qms_${key}_${basename(localImg)}`;
+      const wavInName = `qms_${key}_${basename(localWav)}`;
+      await copyFile(localImg, join(COMFY_INPUT_DIR, imgInName));
+      await copyFile(localWav, join(COMFY_INPUT_DIR, wavInName));
+
+      const checkpoints = await fetchComfyCheckpoints();
+      const svdCkpt = checkpoints.find((c) => /svd_xt/i.test(c)) ?? 'svd_xt_1_1.safetensors';
+
+      const workflow: Record<string, unknown> = {
+        '1': { class_type: 'LoadImage', inputs: { image: imgInName } },
+        '2': { class_type: 'LoadAudio', inputs: { audio: wavInName } },
+        '3': {
+          class_type: 'SONICNativeLoader',
+          inputs: {
+            svd_checkpoint: svdCkpt,
+            sonic_unet: 'unet.pth',
+            ip_audio_scale: 1.0,
+            dtype: 'fp16',
+          },
+        },
+        '4': {
+          class_type: 'SONICNativePreData',
+          inputs: {
+            clip_vision: ['3', 2],
+            vae: ['3', 1],
+            audio: ['2', 0],
+            image: ['1', 0],
+            min_resolution: minRes,
+            duration: durationSec,
+          },
+        },
+        '5': {
+          class_type: 'SONICNativeSampler',
+          inputs: {
+            model: ['3', 0],
+            sonic_data: ['4', 0],
+            seed,
+            steps,
+            dynamic_scale: 1.0,
+            fps: 12.5,
+            appearance_guidance: 2.0,
+            audio_guidance: 7.5,
+            strength: 1.0,
+          },
+        },
+        '6': {
+          class_type: 'VAEDecode',
+          inputs: { samples: ['5', 0], vae: ['3', 1] },
+        },
+        '7': {
+          class_type: 'SONICNativeRife',
+          inputs: { images: ['6', 0], fps: 12.5 },
+        },
+        '8': {
+          class_type: 'SaveImage',
+          inputs: { filename_prefix: `qms_talk_${key}`, images: ['7', 0] },
+        },
+      };
+
+      const qRes = await fetch(`${COMFY_URL}/prompt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: workflow }),
+      });
+      if (!qRes.ok) {
+        const txt = await qRes.text();
+        res.status(502).json({ error: `ComfyUI Sonic rejected prompt: ${txt.slice(0, 300)}` });
+        return;
+      }
+      const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
+
+      let imagesOut: Array<{ filename: string; subfolder: string; type: string }> = [];
+      let execError: string | null = null;
+      const deadline = Date.now() + 600_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
+        if (!hRes.ok) continue;
+        const hist = (await hRes.json()) as Record<string, {
+          status?: { status_str?: string; messages?: Array<[string, Record<string, unknown>]> };
+          outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
+        }>;
+        const entry = hist[promptId];
+        if (!entry) continue;
+        if (entry.status?.status_str === 'error') {
+          execError = JSON.stringify(entry.status.messages ?? 'Sonic execution error').slice(0, 300);
+          break;
+        }
+        if (entry.outputs) {
+          for (const nodeOut of Object.values(entry.outputs)) {
+            if (nodeOut.images && nodeOut.images.length > 0) {
+              imagesOut = nodeOut.images;
+              break;
+            }
+          }
+          if (imagesOut.length > 0) break;
+        }
+      }
+
+      if (execError) {
+        res.status(422).json({ fallback: true, error: execError });
+        return;
+      }
+      if (imagesOut.length === 0) {
+        res.status(504).json({ fallback: true, error: 'Timed out waiting for ComfyUI Sonic.' });
+        return;
+      }
+
+      await mkdir(outDir, { recursive: true });
+      const frameUrls: string[] = [];
+      for (let i = 0; i < imagesOut.length; i++) {
+        const meta = imagesOut[i];
+        const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(meta.filename)}&subfolder=${encodeURIComponent(meta.subfolder)}&type=${encodeURIComponent(meta.type)}`;
+        const ir = await fetch(viewUrl);
+        if (!ir.ok) continue;
+        const fname = `frame_${String(i).padStart(4, '0')}.png`;
+        await writeFile(join(outDir, fname), Buffer.from(await ir.arrayBuffer()));
+        frameUrls.push(`/cache/comfy/talk/${key}/${fname}`);
+      }
+
+      res.json({ frameUrls, fps: 25, cached: false });
+    } catch (err) {
+      res.status(500).json({ fallback: true, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  return router;
+}

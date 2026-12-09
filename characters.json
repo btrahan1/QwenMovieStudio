@@ -1,0 +1,68 @@
+[
+  {
+    "id": "avatar_a",
+    "name": "Sam (Casual)",
+    "url": "/assets/characters/AvatarSample_A.vrm",
+    "voice": "af_heart"
+  },
+  {
+    "id": "avatar_c",
+    "name": "Alex (Casual)",
+    "url": "/assets/characters/AvatarSample_C.vrm",
+    "voice": "am_michael"
+  },
+  {
+    "id": "avatar_b",
+    "name": "Maya (Casual)",
+    "url": "/assets/characters/AvatarSample_B.vrm",
+    "voice": "af_bella"
+  },
+  {
+    "id": "shibu",
+    "name": "Shibu (Jacket)",
+    "url": "/assets/characters/Sendagaya_Shibu.vrm",
+    "voice": "am_adam"
+  },
+  {
+    "id": "victoria",
+    "name": "Victoria (Stylish)",
+    "url": "/assets/characters/Victoria_Rubin.vrm",
+    "voice": "bf_emma"
+  },
+  {
+    "id": "vita",
+    "name": "Vita (Sporty)",
+    "url": "/assets/characters/Vita.vrm",
+    "voice": "af_nova"
+  },
+  {
+    "id": "vivi",
+    "name": "Vivi (Streetwear)",
+    "url": "/assets/characters/Vivi.vrm",
+    "voice": "af_jessica"
+  },
+  {
+    "id": "shino",
+    "name": "Shino (Smart Casual)",
+    "url": "/assets/characters/Sendagaya_Shino.vrm",
+    "voice": "am_eric"
+  },
+  {
+    "id": "fumiriya",
+    "name": "Fumiriya (Formal)",
+    "url": "/assets/characters/Sakurada_Fumiriya.vrm",
+    "voice": "bf_isabella"
+  },
+  {
+    "id": "dark_shibu",
+    "name": "Marcus (Dark Coat)",
+    "url": "/assets/characters/Darkness_Shibu.vrm",
+    "voice": "am_onyx"
+  },
+  {
+    "id": "vrm1_sample",
+    "name": "VRM1 Sample",
+    "url": "/assets/characters/VRM1_Constraint_Twist_Sample.vrm",
+    "voice": "af_sky"
+  }
+]

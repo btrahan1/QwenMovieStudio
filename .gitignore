@@ -1,0 +1,9 @@
+node_modules/
+dist/
+cache/
+projects/*/out/
+.qwen/
+.qwenstudio/
+WORKSPACE_SKELETON.md
+*.log
+*.mp4

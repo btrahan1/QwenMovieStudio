@@ -1,0 +1,20 @@
+{
+  "id": "living_room",
+  "name": "Living Room",
+  "floor": { "color": "#9c7b5c", "roughness": 0.8 },
+  "walls": {
+    "back": { "color": "#d8cbb8", "z": -3.4 },
+    "left": { "color": "#cfc2af", "x": -4.6 },
+    "right": { "color": "#cfc2af", "x": 4.6 }
+  },
+  "props": [
+    { "type": "couch", "pos": [0, 0, -2.2], "rot": [0, 0, 0] },
+    { "type": "coffee_table", "pos": [0, 0, -0.9], "rot": [0, 0, 0] },
+    { "type": "lamp", "pos": [-2.6, 0, -2.6], "rot": [0, 0, 0] },
+    { "type": "rug", "pos": [0, 0.01, -1.4], "rot": [0, 0, 0] },
+    { "type": "plant", "pos": [3.4, 0, -2.8], "rot": [0, -0.6, 0] },
+    { "type": "tv", "pos": [0, 1.0, -3.3], "rot": [0, 0, 0] },
+    { "type": "bookshelf", "pos": [4.2, 0, -1.0], "rot": [0, -1.5708, 0] }
+  ],
+  "defaultLighting": "moody"
+}

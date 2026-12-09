@@ -1,0 +1,535 @@
+{
+  "title": "No Parking Zone",
+  "format": {
+    "aspect": "16:9",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "cast": [
+    {
+      "id": "hank",
+      "character": "shibu",
+      "voice": "am_adam",
+      "name": "Hank",
+      "costume": "firefighter",
+      "tint": "#b23a2f"
+    },
+    {
+      "id": "maya",
+      "character": "avatar_b",
+      "voice": "af_nicole",
+      "name": "Officer Reyes",
+      "costume": "police",
+      "tint": "#2f4a7a"
+    },
+    {
+      "id": "gus",
+      "character": "avatar_c",
+      "voice": "am_michael",
+      "name": "Gus",
+      "costume": "construction",
+      "tint": "#f0a92b"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "set": "sidewalk_day",
+      "lighting": "sunny",
+      "music": null,
+      "customSet": {
+        "id": "custom",
+        "name": "Corner Sidewalk",
+        "outdoor": true,
+        "floor": {
+          "color": "#cfcabc"
+        },
+        "walls": {
+          "back": {
+            "color": "#8fb6d9",
+            "z": -6.5
+          }
+        },
+        "props": [
+          {
+            "type": "sidewalk",
+            "pos": [
+              0,
+              0,
+              0
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#d6d2c6"
+          },
+          {
+            "type": "road",
+            "pos": [
+              0,
+              0,
+              3.6
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#4a4a4f"
+          },
+          {
+            "type": "fire_truck",
+            "pos": [
+              -3.4,
+              0,
+              3.4
+            ],
+            "rot": [
+              0,
+              1.57,
+              0
+            ],
+            "color": "#c0392b"
+          },
+          {
+            "type": "police_car",
+            "pos": [
+              3.6,
+              0,
+              3.6
+            ],
+            "rot": [
+              0,
+              1.57,
+              0
+            ],
+            "color": "#eef1f5"
+          },
+          {
+            "type": "fire_hydrant",
+            "pos": [
+              0.1,
+              0,
+              1.5
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#d94b3a"
+          },
+          {
+            "type": "tree",
+            "pos": [
+              -2.4,
+              0,
+              1.2
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#3f7d3a"
+          },
+          {
+            "type": "tree",
+            "pos": [
+              2.6,
+              0,
+              1
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#4a8b41"
+          },
+          {
+            "type": "flower_bed",
+            "pos": [
+              -4.2,
+              0,
+              0.6
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#e2739b"
+          },
+          {
+            "type": "flower_bed",
+            "pos": [
+              4.4,
+              0,
+              0.6
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#f2c14e"
+          },
+          {
+            "type": "bush",
+            "pos": [
+              -1.4,
+              0,
+              1.9
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#3c7a37"
+          },
+          {
+            "type": "bush",
+            "pos": [
+              1.6,
+              0,
+              1.9
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#3c7a37"
+          },
+          {
+            "type": "sign_post",
+            "pos": [
+              1.9,
+              0,
+              1.4
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#7d7d84"
+          },
+          {
+            "type": "traffic_cone",
+            "pos": [
+              -0.9,
+              0,
+              2.2
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#e8752a"
+          },
+          {
+            "type": "trash_can",
+            "pos": [
+              3,
+              0,
+              0.4
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "color": "#5c6670"
+          }
+        ],
+        "defaultLighting": "sunny"
+      },
+      "staging": {
+        "hank": {
+          "pos": [
+            -1.05,
+            0,
+            0.2
+          ],
+          "face": "maya"
+        },
+        "maya": {
+          "pos": [
+            0,
+            0,
+            -0.3
+          ],
+          "face": "gus"
+        },
+        "gus": {
+          "pos": [
+            1.05,
+            0,
+            0.18
+          ],
+          "face": "hank"
+        }
+      },
+      "beats": [
+        {
+          "type": "shot",
+          "camera": "wide"
+        },
+        {
+          "type": "action",
+          "who": "maya",
+          "do": "point",
+          "face": "hank"
+        },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "neutral",
+          "gesture": "point",
+          "text": "Gentlemen. One of you is illegally parked.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "hank",
+          "emotion": "surprised",
+          "gesture": "hands_on_hips",
+          "text": "Illegally parked? This is a fire truck. Fire is happening.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "gus",
+          "emotion": "happy",
+          "gesture": "shrug",
+          "text": "Buddy, my truck's got a for-sale sign on it. Sandwich board. Handwriting.",
+          "camera": "auto"
+        },
+        {
+          "type": "move",
+          "who": "gus",
+          "to": [
+            0.15,
+            0,
+            -0.35
+          ],
+          "face": "maya",
+          "seconds": 1.3
+        },
+        {
+          "type": "action",
+          "who": "hank",
+          "do": "point",
+          "face": "maya"
+        },
+        {
+          "type": "line",
+          "who": "hank",
+          "emotion": "angry",
+          "gesture": "point",
+          "text": "Then why is it in the hydrant lane?",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "neutral",
+          "gesture": "beat",
+          "text": "Because the hydrant lane is also a coffee lane. Everyone knows that.",
+          "camera": "auto"
+        },
+        {
+          "type": "shot",
+          "camera": "two_shot"
+        },
+        {
+          "type": "line",
+          "who": "gus",
+          "emotion": "surprised",
+          "gesture": "shrug",
+          "text": "So we're just... agreeing to break the law, together?",
+          "camera": "auto"
+        },
+        {
+          "type": "pause",
+          "seconds": 0.4
+        },
+        {
+          "type": "move",
+          "who": "hank",
+          "to": [
+            0.1,
+            0,
+            0.35
+          ],
+          "face": "gus",
+          "seconds": 1.4
+        },
+        {
+          "type": "line",
+          "who": "hank",
+          "emotion": "relaxed",
+          "gesture": "nod",
+          "text": "Look. I've been on this corner nine years. Nine.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "happy",
+          "gesture": "wave",
+          "text": "And I've written eleven tickets on this corner. All of them for him.",
+          "camera": "auto"
+        },
+        {
+          "type": "action",
+          "who": "gus",
+          "do": "point",
+          "face": "maya"
+        },
+        {
+          "type": "line",
+          "who": "gus",
+          "emotion": "angry",
+          "gesture": "point",
+          "text": "Eleven?! Officer, my bumper has a name on it now. It's 'Ticket'.",
+          "camera": "auto"
+        },
+        {
+          "type": "move",
+          "who": "maya",
+          "to": [
+            1.15,
+            0,
+            -0.1
+          ],
+          "face": "gus",
+          "seconds": 1.2
+        },
+        {
+          "type": "shot",
+          "camera": "close_up"
+        },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "sad",
+          "gesture": "beat",
+          "text": "I know, Gus. I know. I'm the only one who reads the paper around here.",
+          "camera": "auto"
+        },
+        {
+          "type": "pause",
+          "seconds": 0.5
+        },
+        {
+          "type": "action",
+          "who": "hank",
+          "do": "nod",
+          "face": "maya"
+        },
+        {
+          "type": "move",
+          "who": "hank",
+          "to": [
+            -0.55,
+            0,
+            -0.2
+          ],
+          "face": "maya",
+          "seconds": 1.3
+        },
+        {
+          "type": "line",
+          "who": "hank",
+          "emotion": "happy",
+          "gesture": "beat",
+          "text": "Fine. New rule. Truck parks crooked, nobody writes it up.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "gus",
+          "emotion": "surprised",
+          "gesture": "shrug",
+          "text": "And who does that make a criminal?",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "happy",
+          "gesture": "hands_on_hips",
+          "text": "The hydrant. It's been illegally dispensing water for decades.",
+          "camera": "auto"
+        },
+        {
+          "type": "shot",
+          "camera": "orbit"
+        },
+        {
+          "type": "action",
+          "who": "gus",
+          "do": "shrug",
+          "face": "camera"
+        },
+        {
+          "type": "move",
+          "who": "gus",
+          "to": [
+            -1.15,
+            0,
+            0.25
+          ],
+          "face": "hank",
+          "seconds": 1.4
+        },
+        {
+          "type": "line",
+          "who": "gus",
+          "emotion": "relaxed",
+          "gesture": "wave",
+          "text": "Alright. Coffee's on me. It's in the truck. It's always in the truck.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "hank",
+          "emotion": "happy",
+          "gesture": "wave",
+          "text": "Now that's a code violation I can get behind.",
+          "camera": "auto"
+        },
+        {
+          "type": "shot",
+          "camera": "wide"
+        },
+        {
+          "type": "action",
+          "who": "maya",
+          "do": "wave",
+          "face": "camera"
+        },
+        {
+          "type": "line",
+          "who": "maya",
+          "emotion": "happy",
+          "gesture": "nod",
+          "text": "I'll be right here. Guarding the corner. And the mugs.",
+          "camera": "auto"
+        },
+        {
+          "type": "pause",
+          "seconds": 0.6
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "title": "Stop Emailing Yourself Photos (BartZilla Ad)",
+  "format": { "aspect": "9:16", "width": 1080, "height": 1920, "fps": 30 },
+  "cast": [
+    { "id": "alex", "character": "avatar_c", "voice": "am_michael", "name": "Alex", "costume": "office" },
+    { "id": "sam", "character": "avatar_a", "voice": "af_nova", "name": "Sam", "costume": "office", "tint": "#3b82f6" }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "set": "office_day",
+      "lighting": "sitcom",
+      "music": null,
+      "staging": {
+        "alex": { "pos": [-0.25, 0, -0.88], "face": "sam", "posture": "sit" },
+        "sam": { "pos": [0.9, 0, -0.55], "face": "alex" }
+      },
+      "beats": [
+        { "type": "shot", "camera": "close_up" },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "surprised",
+          "anim": "surprised",
+          "text": "Wait... did you seriously just EMAIL a photo from your phone to your own PC?!",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "record_scratch", "seconds": 0.4 },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "sad",
+          "anim": "thinking",
+          "text": "I couldn't find my USB cable! And I forgot my Windows password!",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "vine_boom", "seconds": 0.5 },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "angry",
+          "anim": "angry",
+          "text": "Bro, it is twenty twenty-six! Open BartZilla, scan the QR code, done!",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "ding", "seconds": 0.45 },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "happy",
+          "anim": "jump",
+          "text": "Whoa! All twelve photos just landed in my folder! No passwords, no cloud!",
+          "camera": "two_shot"
+        },
+        { "type": "sfx", "name": "pop", "seconds": 0.2 },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "happy",
+          "anim": "clapping",
+          "text": "And it transfers forty-gig files between all your PCs too. You're welcome!",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "rimshot", "seconds": 0.6 },
+        {
+          "type": "cta",
+          "title": "BartZilla",
+          "subtitle": "Scan. Drop. Done. Zero passwords or cloud.",
+          "url": "github.com/btrahan1/BartZilla",
+          "badge": "FREE ON GITHUB · LINK IN BIO",
+          "seconds": 3.5
+        }
+      ]
+    }
+  ]
+}

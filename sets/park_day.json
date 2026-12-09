@@ -1,0 +1,20 @@
+{
+  "id": "park_day",
+  "name": "Sunny Park",
+  "outdoor": true,
+  "floor": { "color": "#4f8a4b", "roughness": 0.95 },
+  "props": [
+    { "type": "sidewalk", "pos": [0, 0, 0], "color": "#c5bfb3" },
+    { "type": "tree", "pos": [-3.2, 0, -2.6] },
+    { "type": "tree", "pos": [3.1, 0, -2.4], "color": "#2e7d32" },
+    { "type": "tree", "pos": [0.2, 0, -4.4], "color": "#43a047" },
+    { "type": "bush", "pos": [-1.8, 0, -2.2] },
+    { "type": "bush", "pos": [2.0, 0, -2.1] },
+    { "type": "flower_bed", "pos": [-2.2, 0, -1.5] },
+    { "type": "flower_bed", "pos": [2.2, 0, -1.5] },
+    { "type": "park_bench", "pos": [0, 0, -1.6] },
+    { "type": "sign_post", "pos": [3.4, 0, -1.0], "color": "#86efac" },
+    { "type": "trash_can", "pos": [-1.4, 0, -1.6] }
+  ],
+  "defaultLighting": "sunny"
+}

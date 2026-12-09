@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QwenMovieStudio — Face Test</title>
+  <style>
+    :root {
+      --bg: #14161a;
+      --panel: #1e2128;
+      --panel-2: #262a33;
+      --text: #e8eaee;
+      --muted: #9aa1ad;
+      --accent: #5b8cff;
+      --accent-2: #7c5bff;
+      --border: #313644;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #app { display: flex; height: 100vh; width: 100vw; }
+    #viewport { position: relative; flex: 1 1 auto; min-width: 0; background: #0d0f12; }
+    #viewport canvas { display: block; width: 100%; height: 100%; }
+    #hud {
+      position: absolute; top: 12px; left: 12px; z-index: 5;
+      background: rgba(20,22,26,0.72); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--muted);
+      backdrop-filter: blur(6px); max-width: 320px; line-height: 1.5;
+    }
+    #hud b { color: var(--text); }
+    #status {
+      position: absolute; bottom: 12px; left: 12px; z-index: 5;
+      background: rgba(20,22,26,0.72); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 12px; font-size: 12px; color: var(--muted);
+      backdrop-filter: blur(6px);
+    }
+    #panel {
+      flex: 0 0 340px; width: 340px; height: 100%;
+      background: var(--panel); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow-y: auto;
+    }
+    .section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .section h2 {
+      margin: 0 0 10px; font-size: 11px; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--muted); font-weight: 600;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+    select, input[type="text"], textarea {
+      width: 100%; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 10px; font-size: 13px; font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 70px; }
+    select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+    .btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .btn-grid.two { grid-template-columns: repeat(2, 1fr); }
+    button {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 6px; font-size: 12px; cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, transform 0.05s;
+    }
+    button:hover { background: #2f3440; border-color: #454c5c; }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border: none; font-weight: 600; padding: 10px;
+    }
+    button.primary:hover { filter: brightness(1.1); }
+    button.active { border-color: var(--accent); background: #2a3550; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > * { flex: 1; }
+    .hint { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+    .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; cursor: pointer; }
+    .toggle input { width: auto; }
+    #loading {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(13,15,18,0.9); z-index: 10; flex-direction: column; gap: 12px;
+    }
+    #loading .spinner {
+      width: 34px; height: 34px; border: 3px solid var(--border);
+      border-top-color: var(--accent); border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="viewport">
+      <div id="hud">
+        <b>Face Test</b> — close-up on one character.<br />
+        Switch models, poke visemes &amp; emotions, or type a line and hit <b>Speak</b>.
+      </div>
+      <div id="status">Loading…</div>
+      <div id="loading">
+        <div class="spinner"></div>
+        <div id="loading-text">Loading character…</div>
+      </div>
+    </div>
+
+    <div id="panel">
+      <div class="section">
+        <h2>Character</h2>
+        <label for="character-select">Model</label>
+        <select id="character-select"></select>
+        <div class="hint">VRM 0.x and 1.0 both supported.</div>
+      </div>
+
+      <div class="section">
+        <h2>Visemes</h2>
+        <div class="btn-grid" id="viseme-buttons"></div>
+        <div class="hint">Hold a shape. Cleared when you Speak.</div>
+      </div>
+
+      <div class="section">
+        <h2>Emotion</h2>
+        <div class="btn-grid two" id="emotion-buttons"></div>
+      </div>
+
+      <div class="section">
+        <h2>Speech (Kokoro)</h2>
+        <label for="text-input">Line</label>
+        <textarea id="text-input" placeholder="Type something for the character to say…">Hello! This is a test of the lip sync system. It is very exciting.</textarea>
+        <label for="voice-select">Voice</label>
+        <select id="voice-select"></select>
+        <label for="speed-input">Speed <span id="speed-value">1.0</span></label>
+        <input type="range" id="speed-input" min="0.5" max="2" step="0.05" value="1" />
+        <div class="row" style="margin-top:10px;">
+          <button class="primary" id="speak-button">Speak</button>
+          <button id="stop-button" disabled>Stop</button>
+        </div>
+        <div class="hint" id="tts-hint"></div>
+      </div>
+
+      <div class="section">
+        <h2>Eyes &amp; Head</h2>
+        <label class="toggle"><input type="checkbox" id="lookat-camera" /> Look at camera</label>
+        <div class="btn-grid two" style="margin-top:8px;">
+          <button id="nod-button">Nod</button>
+          <button id="glance-button">Glance away</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/studio/face-test.ts"></script>
+</body>
+</html>

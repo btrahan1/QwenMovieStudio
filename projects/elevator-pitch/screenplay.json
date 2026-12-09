@@ -1,0 +1,300 @@
+{
+  "title": "Elevator Pitch",
+  "format": {
+    "aspect": "16:9",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "cast": [
+    {
+      "id": "chef",
+      "character": "shibu",
+      "voice": "am_adam",
+      "name": "Gordon",
+      "costume": "chef",
+      "tint": "#c94f3d"
+    },
+    {
+      "id": "doc",
+      "character": "victoria",
+      "voice": "bf_emma",
+      "name": "Dr. Vance",
+      "costume": "doctor",
+      "tint": "#3b6ea5"
+    },
+    {
+      "id": "intern",
+      "character": "avatar_a",
+      "voice": "af_heart",
+      "name": "Sam",
+      "costume": "office",
+      "tint": "#6b7f5a"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "set": "elevator",
+      "lighting": "moody",
+      "music": null,
+      "staging": {
+        "chef": {
+          "pos": [
+            -0.9,
+            0,
+            0.2
+          ],
+          "face": "doc"
+        },
+        "doc": {
+          "pos": [
+            0.9,
+            0,
+            -0.1
+          ],
+          "face": "chef"
+        },
+        "intern": {
+          "pos": [
+            0,
+            0,
+            0.45
+          ],
+          "face": "chef"
+        }
+      },
+      "beats": [
+        {
+          "type": "shot",
+          "camera": "wide"
+        },
+        {
+          "type": "action",
+          "who": "intern",
+          "do": "idle",
+          "face": "camera"
+        },
+        {
+          "type": "line",
+          "who": "chef",
+          "emotion": "angry",
+          "gesture": "hands_on_hips",
+          "text": "I have a tasting menu at eight. This is unacceptable.",
+          "camera": "auto"
+        },
+        {
+          "type": "move",
+          "who": "chef",
+          "to": [
+            -0.4,
+            0,
+            0.4
+          ],
+          "face": "doc",
+          "seconds": 1.2
+        },
+        {
+          "type": "line",
+          "who": "doc",
+          "emotion": "neutral",
+          "gesture": "shrug",
+          "text": "The building is dark. I'd call it acceptable.",
+          "camera": "auto"
+        },
+        {
+          "type": "action",
+          "who": "intern",
+          "do": "point",
+          "face": "chef"
+        },
+        {
+          "type": "line",
+          "who": "intern",
+          "emotion": "neutral",
+          "gesture": "point",
+          "text": "Is the emergency phone supposed to beep like that?",
+          "camera": "auto"
+        },
+        {
+          "type": "pause",
+          "seconds": 0.4
+        },
+        {
+          "type": "line",
+          "who": "chef",
+          "emotion": "surprised",
+          "gesture": "beat",
+          "text": "That was my stomach. It's furious.",
+          "camera": "auto"
+        },
+        {
+          "type": "move",
+          "who": "doc",
+          "to": [
+            0.2,
+            0,
+            0.35
+          ],
+          "face": "intern",
+          "seconds": 1.1
+        },
+        {
+          "type": "line",
+          "who": "doc",
+          "emotion": "neutral",
+          "gesture": "idle",
+          "text": "I'm fine in here. Totally fine. Why is it fine.",
+          "camera": "auto"
+        },
+        {
+          "type": "action",
+          "who": "doc",
+          "do": "sit",
+          "face": "camera"
+        },
+        {
+          "type": "line",
+          "who": "intern",
+          "emotion": "surprised",
+          "gesture": "shrug",
+          "text": "You just said fine four times.",
+          "camera": "auto"
+        },
+        {
+          "type": "move",
+          "who": "intern",
+          "to": [
+            -0.1,
+            0,
+            -0.35
+          ],
+          "face": "chef",
+          "seconds": 1.2
+        },
+        {
+          "type": "action",
+          "who": "intern",
+          "do": "nod",
+          "face": "doc"
+        },
+        {
+          "type": "line",
+          "who": "intern",
+          "emotion": "happy",
+          "gesture": "beat",
+          "text": "I have granola bars. Twelve. I planned for this.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "chef",
+          "emotion": "surprised",
+          "gesture": "point",
+          "text": "Twelve? You're either a genius or a liability.",
+          "camera": "auto"
+        },
+        {
+          "type": "pause",
+          "seconds": 0.5
+        },
+        {
+          "type": "action",
+          "who": "doc",
+          "do": "hands_on_hips",
+          "face": "intern"
+        },
+        {
+          "type": "line",
+          "who": "doc",
+          "emotion": "relaxed",
+          "gesture": "nod",
+          "text": "Distribute them evenly. I stop panicking when I'm chewing.",
+          "camera": "auto"
+        },
+        {
+          "type": "move",
+          "who": "chef",
+          "to": [
+            0,
+            0,
+            0.1
+          ],
+          "face": "intern",
+          "seconds": 1
+        },
+        {
+          "type": "move",
+          "who": "doc",
+          "to": [
+            -0.5,
+            0,
+            0.05
+          ],
+          "face": "intern",
+          "seconds": 1
+        },
+        {
+          "type": "action",
+          "who": "chef",
+          "do": "wave",
+          "face": "camera"
+        },
+        {
+          "type": "line",
+          "who": "chef",
+          "emotion": "happy",
+          "gesture": "wave",
+          "text": "Fine. We're a team now. I'm the food.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "doc",
+          "emotion": "neutral",
+          "gesture": "shrug",
+          "text": "And I'm the part that keeps us alive.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "intern",
+          "emotion": "happy",
+          "gesture": "beat",
+          "text": "I'm the part with the snacks.",
+          "camera": "auto"
+        },
+        {
+          "type": "pause",
+          "seconds": 0.6
+        },
+        {
+          "type": "action",
+          "who": "intern",
+          "do": "shrug",
+          "face": "camera"
+        },
+        {
+          "type": "line",
+          "who": "intern",
+          "emotion": "neutral",
+          "gesture": "shrug",
+          "text": "Lights are back. So... same time tomorrow?",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "chef",
+          "emotion": "happy",
+          "gesture": "nod",
+          "text": "Bring more bars.",
+          "camera": "auto"
+        },
+        {
+          "type": "shot",
+          "camera": "close_up"
+        }
+      ]
+    }
+  ]
+}

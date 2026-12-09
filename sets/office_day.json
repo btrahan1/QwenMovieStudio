@@ -1,0 +1,20 @@
+{
+  "id": "office_day",
+  "name": "Office (Day)",
+  "floor": { "color": "#8a8f98", "roughness": 0.9 },
+  "walls": {
+    "back": { "color": "#b8c4d0", "z": -3.2 },
+    "left": { "color": "#aab6c2", "x": -4.5 },
+    "right": { "color": "#aab6c2", "x": 4.5 }
+  },
+  "props": [
+    { "type": "desk", "pos": [0, 0, -1.6], "rot": [0, 0, 0] },
+    { "type": "monitor", "pos": [0, 0.78, -1.9], "rot": [0, 0, 0] },
+    { "type": "mug", "pos": [0.55, 0.78, -1.5], "rot": [0, 0.6, 0] },
+    { "type": "donutbox", "pos": [-0.5, 0.78, -1.5], "rot": [0, -0.4, 0] },
+    { "type": "chair", "pos": [-0.25, 0, -0.88], "rot": [0, 0.35, 0] },
+    { "type": "plant", "pos": [-3.6, 0, -2.4], "rot": [0, 0.5, 0] },
+    { "type": "window", "pos": [0, 1.7, -3.15], "rot": [0, 0, 0] }
+  ],
+  "defaultLighting": "sitcom"
+}

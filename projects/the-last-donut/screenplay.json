@@ -1,0 +1,102 @@
+{
+  "title": "The Last Donut",
+  "format": { "aspect": "16:9", "width": 1920, "height": 1080, "fps": 30 },
+  "cast": [
+    { "id": "alex", "character": "avatar_c", "voice": "am_michael", "name": "Alex" },
+    { "id": "sam", "character": "avatar_a", "voice": "af_heart", "name": "Sam" }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "set": "office_day",
+      "lighting": "sitcom",
+      "music": null,
+      "staging": {
+        "alex": { "pos": [-0.85, 0, 0], "face": "sam" },
+        "sam": { "pos": [0.85, 0, 0], "face": "alex" }
+      },
+      "beats": [
+        { "type": "shot", "camera": "two_shot" },
+        { "type": "action", "who": "alex", "do": "beat" },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "surprised",
+          "text": "Sam. Please tell me you did not eat the last donut.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "relaxed",
+          "gesture": "shrug",
+          "text": "Define 'eat'.",
+          "camera": "close_up"
+        },
+        { "type": "pause", "seconds": 0.5 },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "angry",
+          "gesture": "point",
+          "text": "That is a donut-shaped hole in the box, Sam!",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "happy",
+          "text": "It was a sad donut. I did it a favor.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "sad",
+          "text": "I was going to eat that during my quarterly report.",
+          "camera": "auto"
+        },
+        { "type": "pause", "seconds": 0.4 },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "happy",
+          "gesture": "wave",
+          "text": "You are welcome, by the way. I saved you from boredom.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "angry",
+          "gesture": "hands_on_hips",
+          "text": "I hate you. I hate you so much.",
+          "camera": "close_up"
+        },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "surprised",
+          "text": "There is one left in the break room. Go. Run.",
+          "camera": "auto"
+        },
+        { "type": "action", "who": "alex", "do": "point" },
+        {
+          "type": "line",
+          "who": "alex",
+          "emotion": "happy",
+          "text": "You are the worst AND the best.",
+          "camera": "auto"
+        },
+        {
+          "type": "line",
+          "who": "sam",
+          "emotion": "relaxed",
+          "gesture": "idle",
+          "text": "Now that was a team effort.",
+          "camera": "two_shot"
+        }
+      ]
+    }
+  ]
+}

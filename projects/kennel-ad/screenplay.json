@@ -1,0 +1,119 @@
+{
+  "title": "I Have People Now (Kennel Ad)",
+  "format": { "aspect": "9:16", "width": 1080, "height": 1920, "fps": 30 },
+  "cast": [
+    { "id": "jake", "character": "avatar_c", "voice": "am_michael", "name": "Jake" },
+    { "id": "claire", "character": "victoria", "voice": "af_nova", "name": "Claire" }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "set": "office_day",
+      "customSet": {
+        "id": "kennel_office",
+        "name": "Office (Kennel Command Center)",
+        "floor": { "color": "#8a8f98", "roughness": 0.9 },
+        "walls": {
+          "back": { "color": "#b8c4d0", "z": -3.2 },
+          "left": { "color": "#aab6c2", "x": -4.5 },
+          "right": { "color": "#aab6c2", "x": 4.5 }
+        },
+        "props": [
+          { "type": "desk", "pos": [0, 0, -1.6], "rot": [0, 0, 0] },
+          {
+            "type": "monitor",
+            "pos": [0, 0.78, -1.85],
+            "scale": [1.45, 1.45, 1],
+            "image": "/projects/kennel-ad/media/kennel-ui.png"
+          },
+          { "type": "mug", "pos": [0.58, 0.78, -1.45], "rot": [0, 0.6, 0] },
+          { "type": "chair", "pos": [-0.25, 0, -0.88], "rot": [0, 0.35, 0] },
+          { "type": "plant", "pos": [-3.4, 0, -2.4] },
+          { "type": "whiteboard", "pos": [2.2, 0, -3.12] },
+          { "type": "window", "pos": [-0.5, 1.7, -3.15] }
+        ],
+        "defaultLighting": "sitcom"
+      },
+      "lighting": "sitcom",
+      "music": null,
+      "staging": {
+        "jake": { "pos": [-0.25, 0, -0.88], "face": "claire", "posture": "sit" },
+        "claire": { "pos": [1.85, 0, -0.25], "face": "jake" }
+      },
+      "beats": [
+        { "type": "shot", "camera": "two_shot" },
+        {
+          "type": "move",
+          "who": "claire",
+          "to": [0.9, 0, -0.55],
+          "face": "jake",
+          "seconds": 1.2
+        },
+        {
+          "type": "line",
+          "who": "claire",
+          "emotion": "neutral",
+          "anim": "thinking",
+          "text": "Hey... uh, what are you doing?",
+          "camera": "two_shot"
+        },
+        {
+          "type": "line",
+          "who": "jake",
+          "emotion": "relaxed",
+          "gesture": "idle",
+          "text": "Working. Honestly? Crushing it today.",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "record_scratch", "seconds": 0.4 },
+        {
+          "type": "line",
+          "who": "claire",
+          "emotion": "surprised",
+          "anim": "surprised",
+          "text": "It does NOT look like you're working! You're just sitting there staring at your screen!",
+          "camera": "close_up"
+        },
+        {
+          "type": "line",
+          "who": "jake",
+          "emotion": "happy",
+          "gesture": "beat",
+          "text": "I'm supervising Kennel. I have people who work for me now.",
+          "camera": "close_up",
+          "media": "/projects/kennel-ad/media/kennel-ui.png",
+          "mediaLabel": "KENNEL · MULTI-AGENT COMMAND CENTER"
+        },
+        { "type": "sfx", "name": "ding", "seconds": 0.45 },
+        {
+          "type": "line",
+          "who": "claire",
+          "emotion": "surprised",
+          "anim": "thinking",
+          "text": "Wait... you mean AI agents?",
+          "camera": "close_up"
+        },
+        { "type": "sfx", "name": "vine_boom", "seconds": 0.5 },
+        {
+          "type": "line",
+          "who": "jake",
+          "emotion": "happy",
+          "gesture": "shrug",
+          "text": "Yeah. They track, build, launch, and maintain all my apps from one command center. They all work for me now.",
+          "camera": "two_shot",
+          "media": "/projects/kennel-ad/media/kennel-ui.png",
+          "mediaLabel": "BUILD · LAUNCH · MAINTAIN"
+        },
+        { "type": "sfx", "name": "rimshot", "seconds": 0.6 },
+        {
+          "type": "cta",
+          "title": "Kennel",
+          "subtitle": "Enterprise Multi-Agent IDE & Command Center",
+          "url": "www.kennel.com",
+          "badge": "YOUR AI FLEET · ONE COMMAND CENTER",
+          "seconds": 3.8
+        }
+      ]
+    }
+  ]
+}

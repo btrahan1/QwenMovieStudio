@@ -1,0 +1,23 @@
+{
+  "id": "coffee_shop",
+  "name": "Coffee Shop",
+  "floor": { "color": "#7d5d47", "roughness": 0.85 },
+  "walls": {
+    "back": { "color": "#d8c8b6", "z": -3.2 },
+    "left": { "color": "#cbb8a4", "x": -4.2 },
+    "right": { "color": "#cbb8a4", "x": 4.2 }
+  },
+  "props": [
+    { "type": "coffee_counter", "pos": [0, 0, -2.2] },
+    { "type": "window", "pos": [-2.4, 1.7, -3.15] },
+    { "type": "window", "pos": [2.4, 1.7, -3.15] },
+    { "type": "table", "pos": [-2.4, 0, -0.8] },
+    { "type": "chair", "pos": [-3.1, 0, -0.8], "rot": [0, 1.57, 0] },
+    { "type": "table", "pos": [2.4, 0, -0.8] },
+    { "type": "chair", "pos": [3.1, 0, -0.8], "rot": [0, -1.57, 0] },
+    { "type": "plant", "pos": [-3.6, 0, -2.5] },
+    { "type": "plant", "pos": [3.6, 0, -2.5] },
+    { "type": "mug", "pos": [-2.3, 0.78, -0.8] }
+  ],
+  "defaultLighting": "sitcom"
+}

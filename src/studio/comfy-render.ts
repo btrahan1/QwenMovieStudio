@@ -1,0 +1,398 @@
+/**
+ * ComfyUI Render Client (Photorealistic & WebToon Motion-Comic modes).
+ *
+ * Takes the exact same Screenplay + Timeline + Kokoro Audio + SFX as the 3D VRM
+ * stage, generates one high-res keyframe per dialogue/action beat via local
+ * ComfyUI (Flux.1-schnell / SDXL), animates each shot with smooth Ken Burns
+ * pan/zoom, composites our Kinetic TikTok Captions + Product Showcase Cards +
+ * Branded CTA End Card, and pipes frames to ffmpeg-static for a finished MP4!
+ */
+import type { Screenplay, Timeline, TimelineBeat } from './timeline';
+import type { RenderFormat, RenderResult } from './render-client';
+import { drawStudioOverlay, type CaptionState, type CtaState, type MediaOverlayState } from './overlay';
+
+export type ComfyStyleMode =
+  | 'comfy_photo'
+  | 'comfy_webtoon'
+  | 'comfy_talk_photo'
+  | 'comfy_talk_webtoon';
+
+export interface ComfyRenderOptions {
+  mode: ComfyStyleMode;
+  screenplay: Screenplay;
+  timeline: Timeline;
+  projectName: string;
+  format: RenderFormat;
+  captionsEnabled: boolean;
+  audioClips: Array<{ wavPath: string; startSec: number }>;
+}
+
+const SET_DESCRIPTIONS: Record<string, string> = {
+  office_day: 'bright modern tech office interior with wooden desk, glowing computer monitor, coffee mug, large window',
+  elevator: 'compact brushed-steel elevator cab interior with glowing floor buttons, metal handrails, moody overhead light',
+  living_room: 'cozy living room with couch, big glowing TV screen on the wall, warm lamp lighting',
+  kitchen: 'modern bright home kitchen with counter, stove, warm morning light',
+  sidewalk_day: 'sunny city sidewalk with storefront awnings, green trees, colorful flower beds, parked car',
+  park_day: 'sunny green city park with oak trees, flower beds, wooden park bench, dappled sunlight',
+  construction_site: 'outdoor urban construction site with orange traffic cones, striped barricades, yellow truck',
+  coffee_shop: 'cozy modern coffee shop interior with espresso bar, warm Edison lights, wooden tables',
+  street_night: 'dramatic neon-lit city street at night, glowing streetlamps, cinematic reflections',
+  void: 'clean cinematic studio backdrop with dramatic rim lighting',
+};
+
+/**
+ * Locked Character Bibles per VRM character id so hair style, hair color,
+ * age, and exact outfit stay consistent across every ComfyUI shot!
+ */
+const CHARACTER_BIBLES: Record<string, string> = {
+  avatar_c: '28-year-old man with short dark brown hair, neat side part, light stubble, wearing a charcoal-gray zip-up hoodie over a white crew-neck t-shirt',
+  avatar_a: '26-year-old woman with shoulder-length chestnut brown bob hair and soft bangs, wearing a crisp white button-up blouse and dark navy cardigan',
+  avatar_b: '25-year-old woman with long wavy auburn hair tied half-up, wearing a forest-green knit sweater and silver necklace',
+  victoria: '28-year-old woman with sleek straight dark-brown shoulder-length hair, wearing a tailored cream blazer over a black mock-neck top',
+  shibu: '27-year-old stylish young adult with short black layered hair, wearing a black-and-white streetwear tech jacket',
+  vita: '24-year-old athletic woman with high dark ponytail, wearing a cobalt-blue zip athletic jacket',
+  vivi: '25-year-old woman with short trendy pink-tinted bob hair, wearing an oversized black graphic hoodie',
+  shino: '30-year-old man with neatly combed dark hair and glasses, wearing a light-blue oxford button-down shirt',
+  fumiriya: '32-year-old woman with dark hair in an elegant low bun, wearing a tailored dark navy suit jacket',
+  dark_shibu: '31-year-old man with sharp dark hair, wearing a long black wool overcoat over a dark turtleneck',
+};
+
+function stableCharacterSeed(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (Math.abs(h) % 900000) + 10000;
+}
+
+function describeCastMember(sp: Screenplay, castId?: string): string {
+  const m = sp.cast.find((c) => c.id === castId);
+  if (!m) return CHARACTER_BIBLES.avatar_c;
+  const base = m.appearance
+    ?? CHARACTER_BIBLES[m.character]
+    ?? (/^(af_|bf_)/.test(m.voice) ? CHARACTER_BIBLES.avatar_a : CHARACTER_BIBLES.avatar_c);
+  const costumeDesc = m.costume && m.costume !== 'none'
+    ? `, wearing a realistic ${m.costume} uniform`
+    : '';
+  const staging = sp.scenes[0]?.staging?.[m.id];
+  const posture = staging?.posture === 'sit'
+    ? ', seated casually in a black ergonomic office chair in front of a wooden desk with a glowing computer monitor'
+    : ', standing casually';
+  return `${base}${costumeDesc}${posture}`;
+}
+
+function buildBeatPrompt(mode: ComfyStyleMode, sp: Screenplay, beat: TimelineBeat): string {
+  const isPhoto = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
+  const isTalking = mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon';
+  const style = isPhoto
+    ? 'photorealistic cinematic live-action film still, shot on 35mm lens, natural skin texture, crisp focus, shallow depth of field, movie lighting'
+    : 'vibrant Korean WebToon manhwa comic illustration, clean sharp ink lineart, rich cel-shaded colors, expressive cinematic lighting';
+
+  const scene = sp.scenes[0];
+  const setDesc = scene?.customSet?.name
+    ? `${scene.customSet.name} interior`
+    : (SET_DESCRIPTIONS[beat.set ?? scene?.set ?? 'office_day'] ?? 'modern cinematic interior');
+
+  const emotion = beat.emotion ?? 'neutral';
+  // For Sonic audio-driven talking portraits, frame head-and-shoulders clearly facing camera!
+  const shot = isTalking
+    ? 'head-and-shoulders close-up portrait facing forward toward camera, face clearly visible in upper center'
+    : (beat.camera === 'two_shot' || beat.camera === 'wide'
+      ? 'medium two-shot framing'
+      : 'tight expressive close-up portrait framing');
+
+  const actor = describeCastMember(sp, beat.who);
+  const emotionCue: Record<string, string> = {
+    happy: 'smiling warmly, amused confident grin',
+    angry: 'frustrated exasperated expression, furrowed brows',
+    surprised: 'wide-eyed shocked disbelief expression',
+    sad: 'sheepish guilty worried expression',
+    relaxed: 'cool laid-back smirk, totally chill',
+    neutral: 'natural conversational expression',
+  };
+
+  return `${style}, ${shot} of ${actor}, ${emotionCue[emotion] ?? emotionCue.neutral}, set in a ${setDesc}, high detail, no text, no subtitles`;
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolvePromise(img);
+    img.onerror = () => rejectPromise(new Error(`Failed to load generated image: ${url}`));
+    img.src = url;
+  });
+}
+
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    canvas.toBlob((b) => (b ? resolvePromise(b) : rejectPromise(new Error('toBlob failed'))), 'image/png');
+  });
+}
+
+export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<RenderResult | null> {
+  const { mode, screenplay, timeline, projectName, format, captionsEnabled, audioClips } = opts;
+  if (!projectName) throw new Error('Save the project first before rendering.');
+
+  // 1. Check ComfyUI availability first.
+  const stRes = await fetch('/api/comfy/status');
+  const st = (await stRes.json()) as { online: boolean; url: string; checkpoints: string[] };
+  if (!st.online) {
+    throw new Error(`ComfyUI is not running at ${st.url}. Start ComfyUI first, then click Render MP4!`);
+  }
+  if (!st.checkpoints.length) {
+    throw new Error(`ComfyUI is online, but no checkpoints were found in models/checkpoints/ yet (download may still be finishing).`);
+  }
+
+  // Modal UI
+  const root = document.createElement('div');
+  root.className = 'modal-backdrop';
+  const box = document.createElement('div');
+  box.className = 'modal-box';
+  const titleEl = document.createElement('h3');
+  const isTalking = mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon';
+  titleEl.textContent = mode === 'comfy_talk_photo'
+    ? 'ComfyUI · Talking Photorealistic (Sonic)'
+    : mode === 'comfy_talk_webtoon'
+      ? 'ComfyUI · Talking WebToon (Sonic)'
+      : mode === 'comfy_photo'
+        ? 'ComfyUI · Photorealistic Render'
+        : 'ComfyUI · WebToon Render';
+  const statusEl = document.createElement('div');
+  statusEl.className = 'modal-status';
+  statusEl.textContent = 'Preparing shots…';
+  const barOuter = document.createElement('div');
+  barOuter.className = 'modal-bar-outer';
+  const bar = document.createElement('div');
+  bar.className = 'modal-bar';
+  barOuter.appendChild(bar);
+  const cancelBtn = document.createElement('button');
+  cancelBtn.className = 'modal-cancel';
+  cancelBtn.textContent = 'Cancel';
+  let cancelled = false;
+  cancelBtn.addEventListener('click', () => {
+    cancelled = true;
+    cancelBtn.disabled = true;
+    cancelBtn.textContent = 'Cancelling…';
+    void fetch('/api/comfy/interrupt', { method: 'POST' }).catch(() => undefined);
+  });
+  box.append(titleEl, statusEl, barOuter, cancelBtn);
+  root.appendChild(box);
+  document.body.appendChild(root);
+
+  let jobId: string | null = null;
+  try {
+    // 2. PASS 1: Generate ALL Flux keyframes first (keeps Flux hot in VRAM — zero model swapping!).
+    const lineBeats = timeline.beats.filter((b) => b.type === 'line');
+    const genW = format.height > format.width ? 576 : 960;
+    const genH = format.height > format.width ? 1024 : 544;
+    const beatImages = new Map<number, HTMLImageElement>();
+    const beatImageUrls = new Map<number, string>();
+    const beatSeeds = new Map<number, number>();
+    const beatTalkClips = new Map<number, { frames: HTMLImageElement[]; fps: number }>();
+    let firstImage: HTMLImageElement | null = null;
+
+    for (let i = 0; i < lineBeats.length; i++) {
+      if (cancelled) return null;
+      const b = lineBeats[i];
+      statusEl.textContent = `Pass 1/2 — Generating AI shot ${i + 1} / ${lineBeats.length} via Flux…`;
+      bar.style.width = `${Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))}%`;
+
+      const prompt = buildBeatPrompt(mode, screenplay, b);
+      // Lock the seed per speaking character so Flux keeps the same hair, face & clothes across shots!
+      const actorSeed = stableCharacterSeed(`${projectName}:${b.who ?? 'scene'}`);
+      beatSeeds.set(b.index, actorSeed);
+      const fRes = await fetch('/api/comfy/frame', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          width: genW,
+          height: genH,
+          seed: actorSeed,
+        }),
+      });
+      const fData = (await fRes.json()) as { imageUrl?: string; error?: string };
+      if (!fRes.ok || !fData.imageUrl) {
+        throw new Error(fData.error ?? `ComfyUI frame ${i + 1} failed`);
+      }
+      const img = await loadImage(fData.imageUrl);
+      beatImages.set(b.index, img);
+      beatImageUrls.set(b.index, fData.imageUrl);
+      if (!firstImage) firstImage = img;
+    }
+
+    // 2b. PASS 2: Animate ALL talking clips in one batch (keeps Sonic/SVD hot in VRAM — ~3x faster!).
+    if (isTalking) {
+      for (let i = 0; i < lineBeats.length; i++) {
+        if (cancelled) return null;
+        const b = lineBeats[i];
+        const imgUrl = beatImageUrls.get(b.index);
+        if (!imgUrl || !b.tts?.wavUrl) continue;
+        statusEl.textContent = `Pass 2/2 — Animating talking face ${i + 1} / ${lineBeats.length} via Sonic…`;
+        bar.style.width = `${25 + Math.round((i / Math.max(1, lineBeats.length)) * 35)}%`;
+        try {
+          const tRes = await fetch('/api/comfy/talk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              imageUrl: imgUrl,
+              wavUrl: b.tts.wavUrl,
+              durationSec: b.tts.durationSec ?? Math.max(1, b.end - b.start),
+              seed: beatSeeds.get(b.index) ?? 42,
+              steps: 10,
+              minResolution: 384,
+            }),
+          });
+          const tData = (await tRes.json()) as { frameUrls?: string[]; fps?: number; fallback?: boolean; error?: string };
+          if (tRes.ok && Array.isArray(tData.frameUrls) && tData.frameUrls.length > 0) {
+            const loadedFrames = await Promise.all(tData.frameUrls.map((u) => loadImage(u)));
+            beatTalkClips.set(b.index, { frames: loadedFrames, fps: tData.fps ?? 25 });
+          } else {
+            console.warn(`[comfy-talk] shot ${i + 1} fell back to still:`, tData.error);
+          }
+        } catch (err) {
+          console.warn(`[comfy-talk] shot ${i + 1} failed, falling back to still:`, err);
+        }
+      }
+    }
+
+    if (!firstImage) throw new Error('No dialogue shots found to render.');
+
+    // 3. Start ffmpeg job and composite 30fps Ken Burns + Captions + Showcase + CTA!
+    const fps = format.fps;
+    const totalFrames = Math.max(1, Math.ceil(timeline.duration * fps));
+    const startRes = await fetch('/api/render/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectName,
+        title: `${screenplay.title}-${mode === 'comfy_photo' ? 'photo' : 'webtoon'}`,
+        width: format.width,
+        height: format.height,
+        fps,
+        totalFrames,
+        audioClips,
+      }),
+    });
+    if (!startRes.ok) throw new Error(`Render start failed: HTTP ${startRes.status}`);
+    jobId = ((await startRes.json()) as { jobId: string }).jobId;
+
+    const comp = document.createElement('canvas');
+    comp.width = format.width;
+    comp.height = format.height;
+    const ctx = comp.getContext('2d');
+    if (!ctx) throw new Error('2D canvas unavailable');
+
+    let currentImg = firstImage;
+    let currentBeatStart = 0;
+    let currentBeatDur = 2;
+
+    for (let frame = 0; frame < totalFrames; frame++) {
+      if (cancelled) {
+        void fetch(`/api/render/cancel/${jobId}`, { method: 'POST' }).catch(() => undefined);
+        return null;
+      }
+
+      const t = frame / fps;
+      const beat = timeline.beats.find((b) => t >= b.start && t < b.end) ?? null;
+      if (beat && beatImages.has(beat.index)) {
+        currentImg = beatImages.get(beat.index)!;
+        currentBeatStart = beat.start;
+        currentBeatDur = Math.max(0.5, beat.end - beat.start);
+      }
+
+      // If Sonic generated talking frames for this beat, sample the exact lip-synced frame!
+      let drawImg = currentImg;
+      let zoom = 1.0 + Math.max(0, Math.min(1, (t - currentBeatStart) / currentBeatDur)) * 0.06;
+      if (beat && beatTalkClips.has(beat.index)) {
+        const clip = beatTalkClips.get(beat.index)!;
+        const idx = Math.min(clip.frames.length - 1, Math.max(0, Math.floor((t - beat.start) * clip.fps)));
+        drawImg = clip.frames[idx];
+        zoom = 1.02; // gentle steady framing when Sonic is animating the face
+      }
+
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(0, 0, format.width, format.height);
+
+      // Cover-fit image
+      const scale = Math.max(format.width / drawImg.naturalWidth, format.height / drawImg.naturalHeight) * zoom;
+      const dw = drawImg.naturalWidth * scale;
+      const dh = drawImg.naturalHeight * scale;
+      ctx.drawImage(drawImg, (format.width - dw) / 2, (format.height - dh) / 2, dw, dh);
+
+      // Build overlay states (captions, product showcase card, CTA end card)
+      let caption: CaptionState | null = null;
+      let cta: CtaState | null = null;
+      let media: MediaOverlayState | null = null;
+      if (beat) {
+        const dur = Math.max(0.05, beat.end - beat.start);
+        const progress = Math.max(0, Math.min(1, (t - beat.start) / dur));
+        if (beat.media) media = { imageUrl: beat.media, label: beat.mediaLabel, progress };
+        if (beat.type === 'cta' && beat.title) {
+          cta = { title: beat.title, subtitle: beat.subtitle, url: beat.url, badge: beat.badge, progress };
+          media = null;
+        } else if (beat.type === 'line' && beat.text) {
+          const member = screenplay.cast.find((c) => c.id === beat.who);
+          caption = { text: beat.text, speaker: member?.name ?? beat.who, progress };
+        }
+      }
+      drawStudioOverlay(ctx, format.width, format.height, caption, cta, captionsEnabled, media);
+
+      const blob = await canvasToPngBlob(comp);
+      const fr = await fetch(`/api/render/frame/${jobId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: blob,
+      });
+      if (!fr.ok) throw new Error(`Frame ${frame} rejected`);
+
+      if (frame % 10 === 0 || frame === totalFrames - 1) {
+        statusEl.textContent = `Encoding MP4 frame ${frame + 1} / ${totalFrames}…`;
+        bar.style.width = `${45 + Math.round(((frame + 1) / totalFrames) * 50)}%`;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+
+    statusEl.textContent = 'Muxing voices + SFX…';
+    bar.style.width = '100%';
+    const finRes = await fetch(`/api/render/finish/${jobId}`, { method: 'POST' });
+    const fin = (await finRes.json()) as Partial<RenderResult> & { error?: string };
+    if (!finRes.ok || !fin.mp4Url) throw new Error(fin.error ?? 'Render finish failed');
+
+    root.remove();
+
+    // Show finished MP4 preview modal
+    const resModal = document.createElement('div');
+    resModal.className = 'modal-backdrop';
+    const rBox = document.createElement('div');
+    rBox.className = 'modal-box modal-result';
+    rBox.innerHTML = `<h3>ComfyUI Render Complete</h3>`;
+    const vid = document.createElement('video');
+    vid.controls = true;
+    vid.src = fin.mp4Url;
+    vid.className = 'modal-video';
+    const meta = document.createElement('div');
+    meta.className = 'modal-status';
+    meta.textContent = `${((fin.sizeBytes ?? 0) / 1024 / 1024).toFixed(2)} MB - ${fin.filePath ?? ''}`;
+    const row = document.createElement('div');
+    row.className = 'modal-row';
+    const dl = document.createElement('a');
+    dl.className = 'modal-download';
+    dl.href = fin.mp4Url;
+    dl.download = '';
+    dl.textContent = 'Download MP4';
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', () => resModal.remove());
+    row.append(dl, closeBtn);
+    rBox.append(vid, meta, row);
+    resModal.appendChild(rBox);
+    document.body.appendChild(resModal);
+
+    return { mp4Url: fin.mp4Url, filePath: fin.filePath ?? '', sizeBytes: fin.sizeBytes ?? 0 };
+  } finally {
+    if (root.isConnected) root.remove();
+  }
+}

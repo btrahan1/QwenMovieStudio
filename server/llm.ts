@@ -1,0 +1,551 @@
+/**
+ * "Write with AI" screenwriter.
+ *
+ * Calls a local OpenAI-compatible llama-server (default http://localhost:8081/v1,
+ * model qwen4-35b-a3b; configurable via LLM_URL / LLM_MODEL env vars) and asks
+ * it to produce a screenplay as strict JSON matching our exact schema.
+ *
+ * POST /api/llm/write { idea, set, lighting, castIds, durationSec } -> { screenplay }
+ */
+import { Router } from 'express';
+import { readFile, readdir } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { validateScreenplay } from './projects.js';
+import { VOICE_INFO } from './tts.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(__dirname, '..');
+
+const LLM_URL = process.env.LLM_URL ?? 'http://localhost:8081/v1';
+const LLM_MODEL = process.env.LLM_MODEL ?? 'qwen4-35b-a3b';
+
+const VALID_EMOTIONS = ['neutral', 'happy', 'angry', 'sad', 'surprised', 'relaxed'];
+const VALID_GESTURES = ['idle', 'beat', 'point', 'shrug', 'hands_on_hips', 'wave', 'nod', 'sit'];
+const VALID_ANIMS = [
+  'relax', 'angry', 'blush', 'clapping', 'goodbye', 'jump',
+  'look_around', 'sad', 'sleepy', 'surprised', 'thinking',
+];
+const VALID_SFX = ['vine_boom', 'record_scratch', 'whoosh', 'pop', 'ding', 'rimshot', 'alert'];
+const VALID_SHOTS = [
+  'auto', 'wide', 'two_shot', 'medium', 'close_up', 'extreme_close_up',
+  'over_shoulder', 'dolly_in', 'dolly_out', 'handheld', 'orbit',
+];
+const VALID_SETS = [
+  'office_day', 'elevator', 'sidewalk_day', 'park_day', 'construction_site',
+  'coffee_shop', 'living_room', 'kitchen', 'street_night', 'void',
+];
+const PROP_TYPES = [
+  'desk', 'monitor', 'mug', 'donutbox', 'chair', 'plant', 'window', 'couch', 'table',
+  'lamp', 'tv', 'bookshelf', 'counter', 'fridge', 'stove', 'streetlamp', 'crate',
+  'elevator_doors', 'button_panel', 'floor_display', 'handrail', 'ceiling_light',
+  'whiteboard', 'water_cooler', 'coffee_counter', 'hospital_bed',
+  'tree', 'bush', 'flower_bed', 'sidewalk', 'road', 'park_bench', 'fire_hydrant',
+  'building_facade', 'traffic_cone', 'barricade', 'sign_post', 'trash_can',
+  'car', 'police_car', 'fire_truck', 'truck',
+];
+const VALID_LIGHTING = ['sitcom', 'moody', 'sunny', 'night', 'neon'];
+const VALID_COSTUMES = [
+  'none', 'firefighter', 'police', 'construction',
+  'office', 'doctor', 'chef', 'detective', 'santa',
+];
+
+/** Random creative angles injected into the user prompt so no two scripts feel alike. */
+const COMEDY_ANGLES = [
+  'slapstick physical comedy',
+  'deadpan dry humor',
+  'fast-paced witty banter',
+  'awkward silence comedy',
+  'over-the-top melodrama played straight',
+  'absurdist non-sequitur humor',
+  'warmhearted slice-of-life',
+  'sarcastic best-friends bickering',
+  'misunderstanding farce',
+  'one-upmanship escalation',
+];
+const COSTUME_HINTS: Record<string, string> = {
+  none: 'default outfit',
+  firefighter: 'red firefighter helmet + turnout vest',
+  police: 'police cap, badge, aviator sunglasses',
+  construction: 'yellow hard hat + hi-vis vest',
+  office: 'necktie, eyeglasses, name badge',
+  doctor: 'stethoscope, glasses, medical badge',
+  chef: 'chef toque hat + neckerchief',
+  detective: 'fedora + dark sunglasses',
+  santa: 'red Santa hat with fur trim',
+};
+
+interface CharacterManifestEntry {
+  id: string;
+  name: string;
+  voice: string;
+}
+
+const IGNORED_VRMS = new Set(['fem_vroid.vrm', 'masc_vroid.vrm']);
+
+/** characters.json + any .vrm auto-discovered in assets/characters/. */
+async function loadCharacterManifest(): Promise<CharacterManifestEntry[]> {
+  let manifest: CharacterManifestEntry[] = [];
+  try {
+    const raw = await readFile(join(ROOT, 'characters.json'), 'utf8');
+    manifest = JSON.parse(raw) as CharacterManifestEntry[];
+  } catch {
+    manifest = [];
+  }
+  try {
+    const knownUrls = new Set(manifest.map((m) => (m as { url?: string }).url ?? '').map((u) => u.toLowerCase()));
+    const knownIds = new Set(manifest.map((m) => m.id.toLowerCase()));
+    const files = await readdir(join(ROOT, 'assets', 'characters'));
+    for (const file of files) {
+      if (!file.toLowerCase().endsWith('.vrm')) continue;
+      if (IGNORED_VRMS.has(file.toLowerCase())) continue;
+      const url = `/assets/characters/${file}`.toLowerCase();
+      if (knownUrls.has(url)) continue;
+      const id = file.replace(/\.vrm$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      if (!id || knownIds.has(id)) continue;
+      manifest.push({ id, name: file.replace(/\.vrm$/i, '').replace(/[_-]+/g, ' '), voice: 'af_heart' });
+    }
+  } catch {
+    // no characters dir — manifest only
+  }
+  return manifest;
+}
+
+/** Strip markdown code fences and any surrounding prose, returning the JSON object text. */
+function stripFences(text: string): string {
+  let s = text.trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) s = fence[1].trim();
+  // If there is still leading/trailing junk, grab the outermost {...} block.
+  if (!s.startsWith('{')) {
+    const start = s.indexOf('{');
+    const end = s.lastIndexOf('}');
+    if (start >= 0 && end > start) s = s.slice(start, end + 1);
+  }
+  return s;
+}
+
+/**
+ * Map a free-form set/lighting string from the LLM to the closest valid preset.
+ * Prevents the silent "everything becomes office_day" fallback when the model
+ * writes something like "elevator", "construction site" or "blackout hallway".
+ */
+function repairSet(raw: unknown, idea: string): string {
+  const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+  if (VALID_SETS.includes(s)) return s;
+  const hay = `${s} ${idea.toLowerCase()}`;
+  if (/elevator|lift/.test(hay)) return 'elevator';
+  if (/construction|hard hat|roadwork|scaffold|job site/.test(hay)) return 'construction_site';
+  if (/coffee|cafe|barista|espresso|bakery/.test(hay)) return 'coffee_shop';
+  if (/park|garden|flowers|picnic|bench|trees/.test(hay)) return 'park_day';
+  if (/sidewalk|fire truck|police car|hydrant|parking|crosswalk|curb/.test(hay)) return 'sidewalk_day';
+  if (/kitchen|cook|bake|fridge|dinner|chef|restaurant/.test(hay)) return 'kitchen';
+  if (/street|city|alley|night/.test(hay)) return 'street_night';
+  if (/living|home|house|lounge|apartment|couch|tv|sofa/.test(hay)) return 'living_room';
+  if (/office|work|desk|meeting|coworker|cubicle|boardroom/.test(hay)) return 'office_day';
+  return 'sidewalk_day';
+}
+
+function repairLighting(raw: unknown, idea: string): string {
+  const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+  if (VALID_LIGHTING.includes(s)) return s;
+  const hay = `${s} ${idea.toLowerCase()}`;
+  if (/blackout|dark|night|eerie|scary/.test(hay)) return 'night';
+  if (/moody|dramatic|tense|serious/.test(hay)) return 'moody';
+  if (/neon|cyber|club|glow/.test(hay)) return 'neon';
+  if (/sunny|bright|happy|cheerful|day/.test(hay)) return 'sunny';
+  return 'sitcom';
+}
+
+/**
+ * Guarantee every cast member is actually used: staged in the first scene and
+ * given at least one beat. Small local models sometimes write a 3-person cast
+ * but only stage/speak 2 of them — this repairs that so nobody is invisible.
+ */
+function enforceCastUsage(sp: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...sp };
+  const cast = (out.cast as Array<Record<string, unknown>>) ?? [];
+  const scenes = (out.scenes as Array<Record<string, unknown>>) ?? [];
+  if (cast.length === 0 || scenes.length === 0) return out;
+
+  const scene0 = { ...(scenes[0] as Record<string, unknown>) };
+  const staging = { ...((scene0.staging as Record<string, unknown>) ?? {}) };
+  const beats = Array.isArray(scene0.beats)
+    ? (scene0.beats as Array<Record<string, unknown>>)
+    : [];
+
+  const used = new Set<string>();
+  for (const b of beats) {
+    if (typeof b.who === 'string') used.add(b.who);
+  }
+
+  const n = cast.length;
+  // Insert repair beats right after the opening shot beat (or at the start) so
+  // the character appears on screen early instead of only at the very end.
+  let insertAt = 0;
+  if (beats.length > 0 && beats[0].type === 'shot') insertAt = 1;
+
+  cast.forEach((c, i) => {
+    const id = c.id as string;
+    // 1) Make sure they're staged (spread in an arc facing stage center).
+    if (!staging[id]) {
+      const angle = n <= 1 ? 0 : (i / (n - 1)) * Math.PI - Math.PI / 2; // -90°..+90°
+      const radius = n <= 2 ? 0.85 : 1.1;
+      staging[id] = {
+        pos: [Math.round(Math.sin(angle) * radius * 100) / 100, 0, Math.round(Math.cos(angle) * radius * 0.4 * 100) / 100],
+        face: cast[(i + 1) % n].id,
+      };
+    }
+    // 2) Make sure they appear in at least one beat.
+    if (!used.has(id)) {
+      const gesture = VALID_GESTURES[(i + 1) % VALID_GESTURES.length];
+      beats.splice(insertAt, 0, { type: 'action', who: id, do: gesture });
+      insertAt++;
+      used.add(id);
+    }
+  });
+
+  scene0.staging = staging;
+  scene0.beats = beats;
+  out.scenes = [scene0, ...scenes.slice(1)];
+  return out;
+}
+
+/** Coerce/repair minor LLM deviations so valid screenplays survive. */
+function normalizeScreenplay(sp: Record<string, unknown>, fallbackCastIds: string[], idea = ''): Record<string, unknown> {
+  const out = { ...sp };
+  if (typeof out.title !== 'string' || !out.title) out.title = 'Untitled';
+
+  const cast = Array.isArray(out.cast) ? (out.cast as Array<Record<string, unknown>>) : [];
+  out.cast = cast.map((c, i) => {
+    const entry: Record<string, unknown> = {
+      id: typeof c.id === 'string' && c.id ? c.id : `c${i + 1}`,
+      character: typeof c.character === 'string' && c.character ? c.character : (fallbackCastIds[0] ?? 'avatar_a'),
+      voice: typeof c.voice === 'string' && c.voice ? c.voice : 'af_heart',
+      name: typeof c.name === 'string' && c.name ? c.name : `Character ${i + 1}`,
+    };
+    if (typeof c.costume === 'string' && VALID_COSTUMES.includes(c.costume) && c.costume !== 'none') {
+      entry.costume = c.costume;
+    }
+    if (typeof c.tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.tint)) {
+      entry.tint = c.tint;
+    }
+    return entry;
+  });
+
+  const validCastIds = new Set(
+    (out.cast as Array<Record<string, unknown>>).map((c) => c.id as string)
+  );
+
+  const scenes = Array.isArray(out.scenes) ? (out.scenes as Array<Record<string, unknown>>) : [];
+  out.scenes = scenes.map((scene, si) => {
+    const s = { ...scene };
+    if (typeof s.id !== 'string' || !s.id) s.id = `s${si + 1}`;
+    s.set = repairSet(s.set, idea);
+    s.lighting = repairLighting(s.lighting, idea);
+    const beats = Array.isArray(s.beats) ? (s.beats as Array<Record<string, unknown>>) : [];
+    s.beats = beats.map((b) => {
+      const beat = { ...b };
+      if (typeof beat.emotion === 'string' && !VALID_EMOTIONS.includes(beat.emotion)) beat.emotion = 'neutral';
+      if (typeof beat.gesture === 'string' && !VALID_GESTURES.includes(beat.gesture)) delete beat.gesture;
+      if (typeof beat.camera === 'string' && !VALID_SHOTS.includes(beat.camera)) beat.camera = 'auto';
+      if (beat.type === 'pause' && typeof beat.seconds !== 'number') beat.seconds = 0.5;
+      if (beat.type === 'move') {
+        // Repair/validate move beats: need a known cast id + a [x, 0, z] target.
+        const to = beat.to;
+        const okTo = Array.isArray(to) && to.length === 3 &&
+          to.every((n) => typeof n === 'number' && Number.isFinite(n));
+        if (typeof beat.who !== 'string' || !validCastIds.has(beat.who) || !okTo) {
+          return null; // drop malformed move beats
+        }
+        beat.to = [to[0], 0, to[2]]; // keep characters on the ground plane
+        if (typeof beat.seconds !== 'number' || beat.seconds <= 0) beat.seconds = 1.4;
+      }
+      return beat;
+    }).filter((b): b is Record<string, unknown> => b !== null);
+    return s;
+  });
+
+  return enforceCastUsage(out);
+}
+
+export function createLlmRouter(): Router {
+  const router = Router();
+
+  router.post('/write', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const idea = typeof body.idea === 'string' ? body.idea.trim() : '';
+    if (!idea) {
+      res.status(400).json({ error: 'idea is required' });
+      return;
+    }
+    if (idea.length > 2000) {
+      res.status(400).json({ error: 'idea too long (max 2000 chars)' });
+      return;
+    }
+    // 'auto' (or anything invalid) means "you decide" — the LLM picks from the
+    // valid lists below. Explicit picks from the modal are treated as hints.
+    const rawSet = typeof body.set === 'string' ? body.set : 'auto';
+    const rawLighting = typeof body.lighting === 'string' ? body.lighting : 'auto';
+    const set = VALID_SETS.includes(rawSet) ? rawSet : 'auto';
+    const lighting = VALID_LIGHTING.includes(rawLighting) ? rawLighting : 'auto';
+    const castIds = Array.isArray(body.castIds)
+      ? (body.castIds as unknown[]).filter((x): x is string => typeof x === 'string' && !!x)
+      : [];
+    const durationSec = typeof body.durationSec === 'number' && body.durationSec > 0
+      ? Math.min(300, Math.round(body.durationSec))
+      : 30;
+
+    const manifest = await loadCharacterManifest();
+    const manifestIds = manifest.map((m) => m.id);
+    if (manifestIds.length === 0) {
+      res.status(500).json({ error: 'no characters available in characters.json' });
+      return;
+    }
+    // Checked boxes narrow the candidate pool; unchecked = AI may use anyone.
+    const usableCastIds = castIds.filter((id) => manifestIds.includes(id));
+    const candidateIds = usableCastIds.length > 0 ? usableCastIds : manifestIds;
+    const finalCastIds = candidateIds.slice(0, 6);
+
+    const castHint = manifest
+      .map((m) => `- character id "${m.id}" (${m.name}, default voice "${m.voice}")`)
+      .join('\n');
+    const candidateHint = finalCastIds
+      .map((id) => {
+        const m = manifest.find((x) => x.id === id);
+        return `"${id}" (${m?.name ?? id})`;
+      })
+      .join(', ');
+
+    const voiceHint = VOICE_INFO
+      .map((v) => `${v.id} (${v.label}, ${v.accent} ${v.gender})`)
+      .join(', ');
+    const costumeHint = VALID_COSTUMES
+      .map((c) => `${c} = ${COSTUME_HINTS[c]}`)
+      .join('; ');
+
+    const systemPrompt = [
+      'You are a screenplay writer for a short comedy/skit movie studio.',
+      'You output ONLY a single valid JSON object. No markdown, no code fences, no commentary.',
+      '',
+      'The JSON must match this exact schema:',
+      '{',
+      '  "title": string,',
+      '  "format": { "aspect": "16:9", "width": 1920, "height": 1080, "fps": 30 },',
+      '  "cast": [ { "id": string, "character": string, "voice": string, "name": string, "costume": string, "tint": string } ],',
+      '  "scenes": [ {',
+      '    "id": string, "set": string, "lighting": string, "music": null,',
+      '    "staging": { "<castId>": { "pos": [x, 0, z], "face": "<otherCastId>" } },',
+      '    "beats": [ ... ]',
+      '  } ]',
+      '}',
+      '',
+      'Beat objects (one per entry):',
+      '  { "type": "shot", "camera": "<shot>" }',
+      '  { "type": "line", "who": "<castId>", "emotion": "<emotion>", "gesture": "<gesture>", "anim": "<mocap>", "text": "...", "camera": "auto" }',
+      '  { "type": "action", "who": "<castId>", "do": "<gesture>", "anim": "<mocap>", "face": "<optional: otherCastId or camera>" }',
+      '  { "type": "move", "who": "<castId>", "to": [x, 0, z], "face": "<optional: otherCastId or camera>", "seconds": 1.4 }',
+      '  { "type": "sfx", "name": "<sfx>" }',
+      '  { "type": "cta", "title": "...", "subtitle": "...", "url": "...", "badge": "FREE · LINK IN BIO", "seconds": 3.5 }',
+      '  { "type": "pause", "seconds": 0.5 }',
+      '',
+      `Valid emotions: ${VALID_EMOTIONS.join(', ')}.`,
+      `Valid gestures: ${VALID_GESTURES.join(', ')}.`,
+      `Valid mocap animations ("anim"): ${VALID_ANIMS.join(', ')}.`,
+      `Valid comedic SFX ("sfx" beats): ${VALID_SFX.join(', ')}.`,
+      `Valid shots: ${VALID_SHOTS.join(', ')}.`,
+      `Valid sets: ${VALID_SETS.join(', ')}.`,
+      `Valid lighting: ${VALID_LIGHTING.join(', ')}.`,
+      '',
+      'Optional inline "customSet" recipe (use when the story needs a custom location or specific vehicles/nature props not in the built-in sets):',
+      '  "customSet": { "id": "custom", "name": "...", "outdoor": true/false, "floor": { "color": "#..." }, "walls": { "back": { "color": "#...", "z": -3.2 } }, "props": [ { "type": "<prop>", "pos": [x, 0, z], "rot": [0, rad, 0], "color": "#..." } ], "defaultLighting": "sunny" }',
+      `Available 3D props for customSet: ${PROP_TYPES.join(', ')}.`,
+      '',
+      'Available VRM characters (use these exact ids for "character"):',
+      castHint,
+      '',
+      `Available Kokoro voices for "cast[].voice" (pick one that fits each character): ${voiceHint}.`,
+      '',
+      'Available 3D costume presets for "cast[].costume" (omit or use "none" for the default outfit):',
+      costumeHint,
+      '',
+      'Optional "cast[].tint" is a hex color like "#3b6ea5" that subtly tints the character\'s clothing.',
+      '',
+      'Rules:',
+      '- "cast[].id" must be short lowercase ids like "alex" or "sam"; "cast[].character" must be one of the VRM character ids above.',
+      '- You choose everything that fits the story: which VRM character models play each role, their "costume", their "voice", and the scene "set" + "lighting".',
+      '- CAST SIZE: use 2-4 characters. If the idea mentions or implies a specific number of people, use EXACTLY that number. Longer ideas (60s+) suit 3-4 characters; short 20-30s ideas suit 2.',
+      '- EVERY cast member must appear in the scene "staging" map AND have at least one "line" beat with dialogue. Never write a 3-person cast where only 2 of them appear or speak.',
+      '- Pick VRM models whose look fits the role (use the names/descriptions above as hints, e.g. a formal character for a butler, a sporty one for a coach). Use DIFFERENT models for different roles.',
+      '- Match costumes to the story: e.g. a firefighter wears "firefighter", a police officer wears "police", a builder wears "construction", a doctor wears "doctor", a chef wears "chef", a noir investigator wears "detective", an office worker wears "office", someone in a holiday special wears "santa". Always set "costume" when the role has a recognizable uniform or look.',
+      '- VARY THE LOOKS: give each character a distinct costume and, when useful, a distinct "tint" so nobody looks identical. Mix it up — not every skit needs uniforms; "none" with a tint is valid too.',
+      '- Match voices to the character: gender/accent should fit the role (e.g. use "am_santa" or a deep male voice for Santa, "bf_emma" for a British butler, etc.).',
+      '- Choose the "set" and "lighting" that best fit the scene (e.g. an elevator story uses "elevator"; a sidewalk/car/hydrant story uses "sidewalk_day"; a construction story uses "construction_site"; a park/nature story uses "park_day"; a cafe uses "coffee_shop"). If the story needs specific vehicles or props (like a police_car + fire_truck, or a hospital_bed, or extra trees/flower_beds), include an inline "customSet" recipe using props from the catalog above!',
+      '- MOVEMENT IS MANDATORY: characters must not stand frozen all scene. Include at least 2 "move" beats per scene (e.g. storming over, stepping aside, gathering in a circle, walking to the fridge) and use "action" beats with varied gestures (point, shrug, wave, hands_on_hips, nod, sit).',
+      '- Staging: 2 characters ~0.85m apart; 3 characters in a triangle (~1m sides); 4 characters in a loose arc or diamond. Vary z positions (-0.4 to 0.4) so nobody is in a straight line. Use "move" beats to re-block mid-scene.',
+      '- Every "line"/"action"/"move" beat "who" must reference a cast id.',
+      '- For TikTok ads or promos: start with a punchy 3-second comedy hook, sprinkle 2-3 "sfx" beats (record_scratch, vine_boom, ding, rimshot) for comedic timing, pick expressive "anim" mocap clips on every line, and finish with a "cta" end card beat!',
+      '- Keep dialogue short, punchy and natural.',
+    ].join('\n');
+
+    const setLine = set === 'auto'
+      ? 'Set: you choose the best set and lighting for the idea from the valid lists above.'
+      : `Set: ${set}. Lighting: ${lighting}.`;
+    // Random creative angle so repeated generations never feel identical.
+    const angle = COMEDY_ANGLES[Math.floor(Math.random() * COMEDY_ANGLES.length)];
+    const castSizeHint = durationSec >= 60
+      ? 'Use 3-4 characters unless the idea specifies otherwise.'
+      : 'Use 2-3 characters unless the idea specifies otherwise.';
+    const userPrompt = [
+      `Write a screenplay of about ${durationSec} seconds.`,
+      `Idea: ${idea}`,
+      setLine,
+      `Comedy angle for this script: ${angle}. Make the humor, pacing and character dynamics fit this angle.`,
+      castSizeHint,
+      `Candidate VRM characters: ${candidateHint}. Pick the characters that fit the story best and give each a short lowercase cast id (like "alex") and a display name.`,
+      'Assign each cast member a fitting "costume", "voice" and optional "tint" based on the story context. Vary the looks between characters.',
+      'Include "move" beats so characters walk around, and "action" beats with varied gestures so nobody stands frozen.',
+      'Return ONLY the JSON object.',
+    ].join('\n');
+
+    /** One LLM round-trip. Returns the raw message content or throws. */
+    const callLlm = async (messages: Array<{ role: string; content: string }>): Promise<string> => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 300_000);
+      let llmRes: Response;
+      try {
+        llmRes = await fetch(`${LLM_URL}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: LLM_MODEL,
+            temperature: 0.8,
+            max_tokens: 4096,
+            messages,
+          }),
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!llmRes.ok) throw new Error(`HTTP_${llmRes.status}`);
+      const data = (await llmRes.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) throw new Error('EMPTY');
+      return content;
+    };
+
+    /** Cast ids that actually speak (have a "line" beat) in the screenplay. */
+    const speakersOf = (sp: Record<string, unknown>): Set<string> => {
+      const used = new Set<string>();
+      const scenes = Array.isArray(sp.scenes) ? (sp.scenes as Array<Record<string, unknown>>) : [];
+      for (const scene of scenes) {
+        const beats = Array.isArray(scene.beats) ? (scene.beats as Array<Record<string, unknown>>) : [];
+        for (const b of beats) {
+          if (b.type === 'line' && typeof b.who === 'string') used.add(b.who);
+        }
+      }
+      return used;
+    };
+
+    try {
+      const castIdsOf = (sp: Record<string, unknown>): string[] =>
+        (Array.isArray(sp.cast) ? (sp.cast as Array<Record<string, unknown>>) : [])
+          .map((c) => (typeof c.id === 'string' ? c.id : ''))
+          .filter(Boolean);
+
+      let normalized: Record<string, unknown> | null = null;
+      const messages: Array<{ role: string; content: string }> = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ];
+
+      // Up to 2 attempts: if the model writes a multi-character cast but only
+      // gives dialogue to some of them, retry once with explicit feedback.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let content: string;
+        try {
+          content = await callLlm(messages);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.startsWith('HTTP_')) {
+            res.status(502).json({ error: `llama-server returned ${msg.slice(5)}` });
+            return;
+          }
+          if (msg === 'EMPTY') {
+            res.status(502).json({ error: 'llama-server returned an empty response' });
+            return;
+          }
+          throw err;
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(stripFences(content));
+        } catch {
+          if (attempt === 0) {
+            messages.push({ role: 'assistant', content });
+            messages.push({ role: 'user', content: 'That was not valid JSON. Return ONLY the JSON object, no other text.' });
+            continue;
+          }
+          res.status(502).json({ error: 'LLM did not return valid JSON. Try again.' });
+          return;
+        }
+
+        const candidate = normalizeScreenplay(parsed as Record<string, unknown>, finalCastIds, idea);
+        const validation = validateScreenplay(candidate);
+        if (!validation.ok) {
+          if (attempt === 0) {
+            messages.push({ role: 'assistant', content });
+            messages.push({
+              role: 'user',
+              content: `That screenplay failed validation:\n${validation.errors.join('\n')}\nFix these problems and return ONLY the corrected JSON object.`,
+            });
+            continue;
+          }
+          res.status(502).json({ error: 'LLM screenplay failed validation', details: validation.errors });
+          return;
+        }
+
+        // Every cast member should speak; if not, one corrective retry.
+        const allIds = castIdsOf(candidate);
+        const speakers = speakersOf(candidate);
+        const silent = allIds.filter((id) => !speakers.has(id));
+        if (silent.length > 0 && attempt === 0) {
+          console.log(`[llm] cast members without dialogue: ${silent.join(', ')} — retrying with feedback`);
+          messages.push({ role: 'assistant', content });
+          messages.push({
+            role: 'user',
+            content: `Your screenplay lists ${allIds.length} cast members (${allIds.join(', ')}) but only these speak: ${[...speakers].join(', ') || 'none'}. The characters ${silent.join(', ')} must each get at least one "line" beat with dialogue, and every cast member must appear in the scene staging. Rewrite the FULL screenplay JSON so all ${allIds.length} characters participate. Return ONLY the JSON object.`,
+          });
+          continue;
+        }
+
+        normalized = candidate;
+        break;
+      }
+
+      if (!normalized) {
+        res.status(502).json({ error: 'LLM did not produce a usable screenplay. Try again.' });
+        return;
+      }
+
+      console.log(`[llm] generated screenplay "${(normalized as { title?: string }).title}" (${durationSec}s)`);
+      res.json({ screenplay: normalized });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('abort')) {
+        res.status(504).json({ error: 'llama-server timed out after 5 minutes' });
+      } else {
+        res.status(503).json({
+          error: `Could not reach llama-server at ${LLM_URL}. Is it running? (${msg})`,
+        });
+      }
+    }
+  });
+
+  return router;
+}

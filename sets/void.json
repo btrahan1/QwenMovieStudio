@@ -1,0 +1,10 @@
+{
+  "id": "void",
+  "name": "Void (Studio)",
+  "floor": { "color": "#1a1c22", "roughness": 0.95 },
+  "walls": {
+    "back": { "color": "#14161c", "z": -5.0 }
+  },
+  "props": [],
+  "defaultLighting": "sitcom"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "construction_site",
+  "name": "Construction Site",
+  "outdoor": true,
+  "floor": { "color": "#6b6257", "roughness": 0.95 },
+  "props": [
+    { "type": "building_facade", "pos": [0, 0, -4.2], "color": "#8b929a" },
+    { "type": "road", "pos": [0, 0, 2.5] },
+    { "type": "sidewalk", "pos": [0, 0, -1.1] },
+    { "type": "barricade", "pos": [-2.2, 0, -1.4] },
+    { "type": "barricade", "pos": [2.1, 0, -1.4] },
+    { "type": "traffic_cone", "pos": [-1.3, 0, -1.1] },
+    { "type": "traffic_cone", "pos": [1.3, 0, -1.1] },
+    { "type": "traffic_cone", "pos": [2.8, 0, 0.3] },
+    { "type": "truck", "pos": [-3.6, 0, -2.6], "rot": [0, 0.35, 0], "color": "#eab308" },
+    { "type": "crate", "pos": [3.0, 0, -2.5] },
+    { "type": "sign_post", "pos": [-3.0, 0, -0.4], "color": "#f97316" }
+  ],
+  "defaultLighting": "sunny"
+}
