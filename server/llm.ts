@@ -14,6 +14,13 @@ import { fileURLToPath } from 'node:url';
 
 import { validateScreenplay } from './projects.js';
 import { VOICE_INFO } from './tts.js';
+import {
+  loadSeriesBible,
+  mergeCastIntoSeries,
+  slugifySeries,
+  stableSeedForCharacter,
+  type SeriesBible,
+} from './series.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -233,6 +240,15 @@ function normalizeScreenplay(sp: Record<string, unknown>, fallbackCastIds: strin
     }
     if (typeof c.appearance === 'string' && c.appearance.trim()) {
       entry.appearance = c.appearance.trim();
+    }
+    if (typeof c.identity === 'string' && c.identity.trim()) {
+      entry.identity = c.identity.trim();
+    }
+    if (typeof c.defaultOutfit === 'string' && c.defaultOutfit.trim()) {
+      entry.defaultOutfit = c.defaultOutfit.trim();
+    }
+    if (typeof c.seed === 'number' && Number.isFinite(c.seed)) {
+      entry.seed = Math.floor(c.seed);
     }
     if (c.isNarrator === true || entry.id === 'narrator') {
       entry.isNarrator = true;
@@ -593,6 +609,7 @@ export function createLlmRouter(): Router {
     const bookTitle = typeof body.bookTitle === 'string' ? body.bookTitle.trim() : '';
     const author = typeof body.author === 'string' ? body.author.trim() : '';
     const mode = body.mode === 'episode' ? 'episode' : 'tiktok_hook';
+    const requestedSeries = typeof body.seriesSlug === 'string' ? body.seriesSlug.trim() : '';
     const ctaUrl = typeof body.ctaUrl === 'string' && body.ctaUrl.trim()
       ? body.ctaUrl.trim()
       : 'Available on Kindle Unlimited';
@@ -606,6 +623,23 @@ export function createLlmRouter(): Router {
       res.status(400).json({ error: 'Excerpt is too long (max 15,000 chars — paste 1 scene or chapter section).' });
       return;
     }
+
+    // Load existing Series Cast Bible if continuing a series (or matching bookTitle)
+    const seriesSlug = requestedSeries
+      ? slugifySeries(requestedSeries)
+      : (bookTitle ? slugifySeries(bookTitle) : '');
+    const existingBible: SeriesBible | null = seriesSlug ? await loadSeriesBible(seriesSlug) : null;
+    const lockedCastPrompt = existingBible && existingBible.cast.length > 0
+      ? [
+          '',
+          `LOCKED SERIES CAST BIBLE ("${existingBible.title}") — MANDATORY CONTINUITY:`,
+          'For ANY returning character below, you MUST reuse their EXACT id, name, voice, identity, and seed!',
+          'NEVER change their voice, age, face, hair color, or hair style. You may ONLY change their clothes per scene using "outfit" on a beat or "outfits" on a scene.',
+          ...existingBible.cast.map((c) =>
+            `- id: "${c.id}" | name: "${c.name}" | voice: "${c.voice}" | seed: ${c.seed} | LOCKED identity: "${c.identity}"${c.defaultOutfit ? ` | defaultOutfit: "${c.defaultOutfit}"` : ''}`
+          ),
+        ].join('\n')
+      : '';
 
     const manifest = await loadCharacterManifest();
     const manifestIds = manifest.map((m) => m.id);
@@ -640,7 +674,8 @@ export function createLlmRouter(): Router {
       '      "character": "avatar_c",',
       '      "voice": "am_adam",',
       '      "name": "Character Name",',
-      '      "appearance": "DETAILED locked visual description: age, race/species, hair color & style, exact armor/outfit, weapons/accessories so ComfyUI draws the exact same person in every shot"',
+      '      "identity": "PERMANENT locked traits ONLY: age, gender, race/species, face shape, eyes, exact hair color & hairstyle, build (NO clothes here — this stays identical across the entire series!)",',
+      '      "defaultOutfit": "default clothing/armor/accessories (can be overridden per scene via scene.outfits or beat.outfit!)"',
       '    }',
       '  ],',
       '  "scenes": [',
@@ -648,6 +683,7 @@ export function createLlmRouter(): Router {
       '      "id": "s1",',
       '      "set": "street_night",',
       '      "setting": "rich visual description of THIS scene location & atmosphere (e.g. cramped wood-paneled suburban basement dojo with hanging bare bulb, OR circular white marble platform floating above golden clouds)",',
+      '      "outfits": { "hero": "optional scene-specific outfit override if character changed clothes in this scene" },',
       '      "lighting": "moody",',
       '      "staging": { "hero": { "pos": [-0.7, 0, 0], "face": "camera" } },',
       '      "beats": [',
@@ -686,8 +722,9 @@ export function createLlmRouter(): Router {
       `- Target ${targetLines}. Keep every spoken line crisp (6-18 words) so captions pop and pacing feels electric.`,
       `- Valid character fallback IDs (for 3D preview): ${manifestIds.slice(0, 8).join(', ')}.`,
       `- Valid Kokoro voices: ${voiceHint}. Give EVERY cast member a distinct voice! Use bm_george or am_adam for "narrator".`,
-      '- EVERY speaking character in cast MUST have a rich, specific "appearance" string describing their exact face, hair, species/race, and armor/clothing.',
-      '- For "narrator" lines (and action/establishing moments), ALWAYS include a rich "visualPrompt" describing the exact fantasy/LitRPG action or monster on screen (no text in image).',
+      '- EVERY speaking character in cast MUST separate permanent "identity" (age, face, exact hair color & hairstyle, build) from "defaultOutfit" (clothes/armor).',
+      '- For "narrator" lines (and action/establishing moments), ALWAYS include a rich "visualPrompt" describing the exact fantasy/LitRPG action or monster on screen (no text in image), AND if a cast member appears in that action shot, include "featuredWho": "their_cast_id" so ComfyUI locks their exact face/hair!',
+      lockedCastPrompt,
       '- For character dialogue lines, omit "visualPrompt" (so the studio automatically frames that character using their locked "appearance" for Talking Sonic lip-sync!).',
       '- LitRPG System Popups: whenever the excerpt has a level-up, stat gain, skill unlock, quest, damage number, or funny system message (at least 1-2 times if it fits!), attach "systemBox": { "title": "SYSTEM ALERT", "body": "..." } to that beat and put a { "type": "sfx", "name": "ding" } or "alert" right before it!',
       `- Valid SFX names: ${VALID_SFX.join(', ')}. Use 2-4 well-placed SFX.`,
@@ -755,6 +792,40 @@ export function createLlmRouter(): Router {
       const titleStr = String((normalized as { title?: string }).title || bookTitle || 'book-skit');
       const slug = titleStr.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'book-skit';
 
+      // Hard-enforce Series Continuity: lock voice, identity, seed & character for returning cast,
+      // and automatically merge any newly introduced characters into series/<seriesSlug>/bible.json!
+      const effectiveSeriesSlug = seriesSlug || slug;
+      const effectiveSeriesTitle = existingBible?.title || bookTitle || titleStr;
+      const castArr = (normalized.cast as Array<Record<string, unknown>>) ?? [];
+      if (existingBible) {
+        const byId = new Map(existingBible.cast.map((c) => [c.id.toLowerCase(), c]));
+        const byName = new Map(existingBible.cast.map((c) => [c.name.toLowerCase(), c]));
+        for (const c of castArr) {
+          const cid = typeof c.id === 'string' ? c.id.toLowerCase() : '';
+          const cname = typeof c.name === 'string' ? c.name.toLowerCase() : '';
+          const locked = byId.get(cid) ?? byName.get(cname);
+          if (locked) {
+            c.voice = locked.voice;
+            c.character = locked.character;
+            c.identity = locked.identity;
+            c.seed = locked.seed;
+            if (!c.defaultOutfit && locked.defaultOutfit) c.defaultOutfit = locked.defaultOutfit;
+            if (locked.isNarrator) c.isNarrator = true;
+          } else {
+            c.seed = stableSeedForCharacter(effectiveSeriesSlug, String(c.id || cname || 'char'));
+          }
+        }
+      } else {
+        for (const c of castArr) {
+          if (typeof c.seed !== 'number') {
+            c.seed = stableSeedForCharacter(effectiveSeriesSlug, String(c.id || 'char'));
+          }
+        }
+      }
+
+      const updatedBible = await mergeCastIntoSeries(effectiveSeriesSlug, effectiveSeriesTitle, castArr);
+      normalized.seriesSlug = updatedBible.slug;
+
       // Save optional book cover image into projects/<slug>/media/cover.png & attach to CTA beat!
       let coverUrl: string | null = null;
       if (coverDataUrl) {
@@ -777,8 +848,8 @@ export function createLlmRouter(): Router {
         }
       }
 
-      console.log(`[llm/book-to-skit] adapted "${titleStr}" (${mode}) -> project "${slug}"`);
-      res.json({ screenplay: normalized, suggestedProjectName: slug, coverUrl });
+      console.log(`[llm/book-to-skit] adapted "${titleStr}" (${mode}) -> project "${slug}" (series: "${updatedBible.slug}")`);
+      res.json({ screenplay: normalized, suggestedProjectName: slug, coverUrl, seriesSlug: updatedBible.slug, seriesBible: updatedBible });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       res.status(503).json({

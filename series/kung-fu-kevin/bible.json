@@ -1,0 +1,43 @@
+{
+  "slug": "kung-fu-kevin",
+  "title": "Kung Fu Kevin",
+  "updatedAt": "2026-12-10T23:50:06.218Z",
+  "cast": [
+    {
+      "id": "narrator",
+      "name": "Narrator",
+      "character": "avatar_c",
+      "voice": "bm_george",
+      "identity": "dramatic fantasy storyteller",
+      "seed": 104201,
+      "isNarrator": true
+    },
+    {
+      "id": "kevin",
+      "name": "Kevin",
+      "character": "avatar_a",
+      "voice": "am_puck",
+      "identity": "19-year-old white American male, lanky 140-pound build, shaggy dirty-blonde mop-length hair, expressive eyes, overconfident lopsided grin",
+      "defaultOutfit": "red cloth headband tied across forehead, faded white ribbed tank top, bright neon-yellow nylon track pants, mismatched white canvas kung fu slippers, cheap black digital wristwatch",
+      "seed": 482913
+    },
+    {
+      "id": "youth",
+      "name": "Shen Lian",
+      "character": "avatar_b",
+      "voice": "am_eric",
+      "identity": "20-year-old handsome arrogant East Asian cultivator, flawless pale skin, long jet-black hair bound in a high topknot with a silver cloud crown, sneering lifted eyebrow",
+      "defaultOutfit": "layered azure-and-white silk robes embroidered with silver crane motifs, wide jade belt with talisman pouches, straight jian sword glowing soft pale blue",
+      "seed": 591307
+    },
+    {
+      "id": "elder",
+      "name": "Elder Bai",
+      "character": "avatar_b",
+      "voice": "am_santa",
+      "identity": "90-year-old ancient Chinese cultivator elder, snowy white eyebrows, impossibly long silver beard, ivory hairpin, serene wise face",
+      "defaultOutfit": "loose dove-grey Daoist robes with wide sleeves, woven belt, faint blue qi aura rippling around shoulders",
+      "seed": 739142
+    }
+  ]
+}

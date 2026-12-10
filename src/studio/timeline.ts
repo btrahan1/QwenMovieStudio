@@ -21,8 +21,14 @@ export interface CastMember {
   costume?: string;
   /** Optional outfit tint (hex color like "#3b6ea5", or "none"). */
   tint?: string;
-  /** Optional locked physical/wardrobe description for ComfyUI consistency across shots. */
+  /** Optional locked physical/wardrobe description for ComfyUI consistency across shots (legacy). */
   appearance?: string;
+  /** Locked permanent traits across the entire series: age, race, face, eyes, exact hair color & style, build. */
+  identity?: string;
+  /** Default clothing/armor (can be overridden per scene via scene.outfits or beat.outfit). */
+  defaultOutfit?: string;
+  /** Locked Flux seed across all chapters of the series. */
+  seed?: number;
   /** True for off-screen narrators (renders action/scene visualPrompt instead of talking head). */
   isNarrator?: boolean;
 }
@@ -61,6 +67,10 @@ export interface ScreenplayBeat {
   mediaLabel?: string;
   /** Optional custom Flux/ComfyUI visual prompt for narration, action, or monster shots. */
   visualPrompt?: string;
+  /** Optional cast id featured in a narrator/action visualPrompt so their locked identity & seed apply! */
+  featuredWho?: string;
+  /** Optional outfit override for this specific beat. */
+  outfit?: string;
   /** Optional LitRPG glowing blue System Notification HUD box during this beat. */
   systemBox?: SystemBoxDef;
 }
@@ -70,6 +80,8 @@ export interface ScreenplayScene {
   set?: string;
   /** Optional rich visual environment description for ComfyUI (e.g. "wood-paneled basement dojo", "floating marble cloud sect"). */
   setting?: string;
+  /** Optional per-character outfit overrides for this scene (character identity stays locked!). */
+  outfits?: Record<string, string>;
   customSet?: SetDef;
   lighting?: string;
   music?: string | null;
@@ -79,6 +91,8 @@ export interface ScreenplayScene {
 
 export interface Screenplay {
   title: string;
+  /** Optional Series Cast Bible slug for cross-chapter continuity. */
+  seriesSlug?: string;
   format?: { aspect?: string; width?: number; height?: number; fps?: number };
   cast: CastMember[];
   scenes: ScreenplayScene[];
@@ -120,6 +134,8 @@ export interface TimelineBeat {
   media?: string;
   mediaLabel?: string;
   visualPrompt?: string;
+  featuredWho?: string;
+  outfit?: string;
   systemBox?: SystemBoxDef;
   setting?: string;
   sceneId?: string;
@@ -225,6 +241,8 @@ export function buildTimeline(
         media: beat.media,
         mediaLabel: beat.mediaLabel,
         visualPrompt: beat.visualPrompt,
+        featuredWho: beat.featuredWho,
+        outfit: beat.outfit ?? (beat.who ? scene.outfits?.[beat.who] : undefined),
         systemBox: beat.systemBox,
         setting: scene.setting,
         sceneId: scene.id,

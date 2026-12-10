@@ -233,7 +233,13 @@
     <div id="main">
       <div id="left-panel" class="panel">
         <div class="section">
-          <h2>Cast</h2>
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+            <h2 style="margin:0;">Cast</h2>
+            <button id="save-series-btn" title="Save this project's cast (voices, locked faces & seeds) as a reusable Series Bible"
+              style="font-size:11px; padding:3px 7px; background:var(--panel-2); color:var(--accent); border:1px solid var(--border); border-radius:5px; cursor:pointer;">
+              &#128274; Save Series Bible
+            </button>
+          </div>
           <div id="cast-list"></div>
         </div>
         <div class="section">
@@ -318,9 +324,17 @@
       <h3>&#128214; Book to Skit (LitRPG / Novel Adapter)</h3>
       <div class="ai-row">
         <div>
-          <label class="field" for="book-title">Book Title (optional)</label>
-          <input type="text" id="book-title" placeholder="e.g. Dungeon Desk Jockey" />
+          <label class="field" for="book-series">&#128274; Series Continuity (Locked Cast Bible)</label>
+          <select id="book-series">
+            <option value="">-- New Series (from Book Title) --</option>
+          </select>
         </div>
+        <div>
+          <label class="field" for="book-title">Book / Chapter Title (optional)</label>
+          <input type="text" id="book-title" placeholder="e.g. Kung Fu Kevin" />
+        </div>
+      </div>
+      <div class="ai-row">
         <div>
           <label class="field" for="book-mode">Format</label>
           <select id="book-mode">
@@ -328,8 +342,6 @@
             <option value="episode">Animated Episode Scene (60–120s)</option>
           </select>
         </div>
-      </div>
-      <div class="ai-row">
         <div>
           <label class="field" for="book-format">Video Aspect Ratio</label>
           <select id="book-format">
@@ -339,6 +351,8 @@
             <option value="square">1:1 Square</option>
           </select>
         </div>
+      </div>
+      <div class="ai-row">
         <div>
           <label class="field" for="book-engine">Render Speed / Style</label>
           <select id="book-engine">
@@ -348,12 +362,12 @@
             <option value="comfy_talk_photo">Talking · Photorealistic (Sonic Lip-Sync)</option>
           </select>
         </div>
-      </div>
-      <div class="ai-row">
         <div>
           <label class="field" for="book-cta">CTA Tagline / URL</label>
           <input type="text" id="book-cta" value="Available on Kindle Unlimited" />
         </div>
+      </div>
+      <div class="ai-row">
         <div>
           <label class="field" for="book-cover-file">Book Cover (optional PNG/JPG)</label>
           <input type="file" id="book-cover-file" accept="image/*" style="font-size:12px;" />

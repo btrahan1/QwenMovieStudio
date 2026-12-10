@@ -66,20 +66,42 @@ function stableCharacterSeed(id: string): number {
   return (Math.abs(h) % 900000) + 10000;
 }
 
-function describeCastMember(sp: Screenplay, castId?: string): string {
+function describeCastMember(sp: Screenplay, castId?: string, beat?: TimelineBeat): string {
   const m = sp.cast.find((c) => c.id === castId);
   if (!m) return CHARACTER_BIBLES.avatar_c;
-  const base = m.appearance
-    ?? CHARACTER_BIBLES[m.character]
-    ?? (/^(af_|bf_)/.test(m.voice) ? CHARACTER_BIBLES.avatar_a : CHARACTER_BIBLES.avatar_c);
-  const costumeDesc = m.costume && m.costume !== 'none'
+  const scene = sp.scenes.find((s) => s.id === beat?.sceneId) ?? sp.scenes[0];
+  // Separate locked permanent identity (face, hair color/style, age, build) from scene-changeable outfit!
+  const lockedIdentity = m.identity?.trim()
+    || m.appearance?.trim()
+    || CHARACTER_BIBLES[m.character]
+    || (/^(af_|bf_)/.test(m.voice) ? CHARACTER_BIBLES.avatar_a : CHARACTER_BIBLES.avatar_c);
+  const activeOutfit = beat?.outfit?.trim()
+    || (m.id ? scene?.outfits?.[m.id]?.trim() : '')
+    || m.defaultOutfit?.trim()
+    || '';
+  const outfitClause = activeOutfit ? `, wearing ${activeOutfit}` : '';
+  const costumeDesc = !activeOutfit && m.costume && m.costume !== 'none'
     ? `, wearing a realistic ${m.costume} uniform`
     : '';
-  const staging = sp.scenes[0]?.staging?.[m.id];
+  const staging = scene?.staging?.[m.id];
   const posture = staging?.posture === 'sit'
     ? ', seated casually in a black ergonomic office chair in front of a wooden desk with a glowing computer monitor'
-    : ', standing casually';
-  return `${base}${costumeDesc}${posture}`;
+    : '';
+  return `${lockedIdentity}${outfitClause}${costumeDesc}${posture}`;
+}
+
+/** Find a cast member referenced by a narrator/action visualPrompt (explicit featuredWho or by name). */
+function detectFeaturedMember(sp: Screenplay, beat: TimelineBeat) {
+  if (beat.featuredWho) {
+    const explicit = sp.cast.find((c) => c.id === beat.featuredWho && !c.isNarrator);
+    if (explicit) return explicit;
+  }
+  const vp = (beat.visualPrompt ?? '').toLowerCase();
+  if (!vp) return undefined;
+  return sp.cast.find((c) => !c.isNarrator && c.id !== 'narrator' && (
+    (c.name && c.name.length >= 3 && vp.includes(c.name.toLowerCase()))
+    || (c.id.length >= 3 && vp.includes(c.id.toLowerCase()))
+  ));
 }
 
 function buildBeatPrompt(
@@ -95,9 +117,13 @@ function buildBeatPrompt(
     : 'vibrant Korean WebToon manhwa comic illustration, clean sharp ink lineart, rich cel-shaded colors, expressive cinematic lighting';
 
   // If the beat specifies a custom visualPrompt (e.g., Book-to-Skit narrator / monster / spell / action shot),
-  // render that exact scene illustration directly!
+  // lock any featured character's permanent identity + current outfit right into the prompt!
   if (beat.visualPrompt && beat.visualPrompt.trim()) {
-    return `${style}, ${beat.visualPrompt.trim()}, dramatic cinematic composition, high detail, no text, no subtitles, no UI`;
+    const featured = detectFeaturedMember(sp, beat);
+    const lockPrefix = featured && (featured.identity || featured.appearance)
+      ? `featuring ${featured.name} (${describeCastMember(sp, featured.id, beat)}), `
+      : '';
+    return `${style}, ${lockPrefix}${beat.visualPrompt.trim()}, dramatic cinematic composition, high detail, no text, no subtitles, no UI`;
   }
 
   const scene = sp.scenes.find((s) => s.id === beat.sceneId) ?? sp.scenes[0];
@@ -115,7 +141,7 @@ function buildBeatPrompt(
       ? 'medium two-shot framing'
       : 'tight expressive close-up portrait framing');
 
-  const actor = describeCastMember(sp, beat.who);
+  const actor = describeCastMember(sp, beat.who, beat);
   const emotionCue: Record<string, string> = {
     happy: 'smiling warmly, amused confident grin',
     angry: 'frustrated exasperated expression, furrowed brows',
@@ -223,11 +249,18 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
       bar.style.width = `${Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))}%`;
 
       const prompt = buildBeatPrompt(mode, screenplay, b, lastVisualEnv);
-      // Lock the seed per speaking character (or per beat for custom visualPrompt scene illustrations!)
-      const seedKey = b.visualPrompt
-        ? `${projectName}:scene:${b.index}`
-        : `${projectName}:${b.who ?? 'scene'}`;
-      const actorSeed = stableCharacterSeed(seedKey);
+      // Lock the seed to the character's permanent Series Bible seed (even across chapters & featured action shots!)
+      const targetMember = b.visualPrompt
+        ? detectFeaturedMember(screenplay, b)
+        : screenplay.cast.find((c) => c.id === b.who);
+      const seriesKey = screenplay.seriesSlug || projectName;
+      const actorSeed = typeof targetMember?.seed === 'number'
+        ? targetMember.seed
+        : stableCharacterSeed(
+            b.visualPrompt && !targetMember
+              ? `${projectName}:scene:${b.index}`
+              : `${seriesKey}:${targetMember?.id ?? b.who ?? 'scene'}`
+          );
       beatSeeds.set(b.index, actorSeed);
       const fRes = await fetch('/api/comfy/frame', {
         method: 'POST',

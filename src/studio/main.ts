@@ -85,11 +85,13 @@ const aiCancel = $('ai-cancel') as HTMLButtonElement;
 const aiError = $('ai-error');
 
 const bookModal = $('book-modal');
+const bookSeriesSelect = $('book-series') as HTMLSelectElement;
 const bookTitleInput = $('book-title') as HTMLInputElement;
 const bookModeSelect = $('book-mode') as HTMLSelectElement;
 const bookFormatSelect = $('book-format') as HTMLSelectElement;
 const bookEngineSelect = $('book-engine') as HTMLSelectElement;
 const bookCtaInput = $('book-cta') as HTMLInputElement;
+const saveSeriesBtn = $('save-series-btn') as HTMLButtonElement;
 const bookCoverFile = $('book-cover-file') as HTMLInputElement;
 const bookTextFile = $('book-text-file') as HTMLInputElement;
 const bookExcerpt = $('book-excerpt') as HTMLTextAreaElement;
@@ -911,11 +913,55 @@ async function generateWithAi(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Book to Skit modal
 // ---------------------------------------------------------------------------
+async function refreshSeriesList(selectSlug?: string): Promise<void> {
+  try {
+    const res = await fetch('/api/series');
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      series?: Array<{ slug: string; title: string; castCount: number }>;
+    };
+    const prev = selectSlug ?? bookSeriesSelect.value;
+    bookSeriesSelect.innerHTML = '<option value="">-- New Series (from Book Title) --</option>';
+    for (const s of data.series ?? []) {
+      const opt = document.createElement('option');
+      opt.value = s.slug;
+      opt.textContent = `${s.title} (${s.castCount} locked cast)`;
+      bookSeriesSelect.appendChild(opt);
+    }
+    if (prev && Array.from(bookSeriesSelect.options).some((o) => o.value === prev)) {
+      bookSeriesSelect.value = prev;
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 function initBookModal(): void {
   bookSkitBtn.addEventListener('click', () => {
     bookError.textContent = '';
+    void refreshSeriesList(screenplay?.seriesSlug);
     bookModal.hidden = false;
     bookExcerpt.focus();
+  });
+  saveSeriesBtn.addEventListener('click', async () => {
+    if (!currentProject || !screenplay) return;
+    const defaultName = screenplay.seriesSlug || screenplay.title || currentProject;
+    const seriesTitle = window.prompt('Series name for this locked Cast Bible:', defaultName);
+    if (!seriesTitle || !seriesTitle.trim()) return;
+    const slug = seriesTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'series';
+    try {
+      const res = await fetch(`/api/series/${encodeURIComponent(slug)}/import-from-project`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectName: currentProject, title: seriesTitle.trim() }),
+      });
+      const data = (await res.json()) as { title?: string; cast?: unknown[]; error?: string };
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      await refreshSeriesList(slug);
+      setStatus(`🔒 Saved Series Bible "${data.title}" (${data.cast?.length ?? 0} locked characters)`);
+    } catch (err) {
+      setStatus(`Failed to save Series Bible: ${err instanceof Error ? err.message : String(err)}`);
+    }
   });
   bookCancel.addEventListener('click', () => {
     bookModal.hidden = true;
@@ -964,6 +1010,7 @@ async function generateFromBook(): Promise<void> {
       body: JSON.stringify({
         excerpt,
         bookTitle: bookTitleInput.value.trim(),
+        seriesSlug: bookSeriesSelect.value.trim(),
         mode: bookModeSelect.value,
         ctaUrl: bookCtaInput.value.trim(),
         coverDataUrl,
