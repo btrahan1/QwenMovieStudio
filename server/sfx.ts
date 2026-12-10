@@ -17,10 +17,11 @@ export type SfxName =
   | 'pop'
   | 'ding'
   | 'rimshot'
-  | 'alert';
+  | 'alert'
+  | 'funk_drop';
 
 export const SFX_NAMES: SfxName[] = [
-  'vine_boom', 'record_scratch', 'whoosh', 'pop', 'ding', 'rimshot', 'alert',
+  'vine_boom', 'record_scratch', 'whoosh', 'pop', 'ding', 'rimshot', 'alert', 'funk_drop',
 ];
 
 const SR = 24000;
@@ -151,6 +152,93 @@ function synthSfx(name: SfxName): Float32Array {
           s += Math.sin(2 * Math.PI * 1174.6 * dt) * Math.exp(-dt * 14) * 0.7;
         }
         out[i] = s;
+      }
+      return out;
+    }
+
+    case 'funk_drop': {
+      // 100% original 1990s retro hip-hop swagger sting (1.95s @ 126 BPM, E-minor pentatonic)
+      // Punchy 808 kick + crisp gated snare + hi-hats + original funky synth-bass + brass stab
+      const dur = 1.95;
+      const n = Math.floor(SR * dur);
+      const out = new Float32Array(n);
+      const step = 60 / 126 / 2; // 8th-note step (~0.238s)
+
+      // Completely original 8-step funky bass groove in E minor (Hz)
+      const bassSteps: Array<{ idx: number; freq: number; len: number }> = [
+        { idx: 0, freq: 82.41, len: 0.18 },   // E2
+        { idx: 1, freq: 98.00, len: 0.14 },   // G2
+        { idx: 2, freq: 110.00, len: 0.16 },  // A2
+        { idx: 3, freq: 123.47, len: 0.14 },  // B2
+        { idx: 4, freq: 146.83, len: 0.20 },  // D3
+        { idx: 5, freq: 123.47, len: 0.14 },  // B2
+        { idx: 6, freq: 110.00, len: 0.14 },  // A2
+        { idx: 7, freq: 82.41, len: 0.24 },   // E2 drop!
+      ];
+
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        let s = 0;
+
+        // 1) Funky synth-bass notes (warm saw + octave sub)
+        for (const note of bassSteps) {
+          const dt = t - note.idx * step;
+          if (dt >= 0 && dt < note.len) {
+            const env = Math.min(1, dt / 0.006) * Math.exp(-dt * 8.5);
+            const f = note.freq;
+            const fund = Math.sin(2 * Math.PI * f * dt);
+            const h2 = Math.sin(2 * Math.PI * f * 2 * dt) * 0.55;
+            const h3 = Math.sin(2 * Math.PI * f * 3 * dt) * 0.28;
+            const h4 = Math.sin(2 * Math.PI * f * 4 * dt) * 0.14 * Math.exp(-dt * 18);
+            s += (fund + h2 + h3 + h4) * env * 0.42;
+          }
+        }
+
+        // 2) Punchy 808 kick on 8th-steps 0, 3, 4, 7
+        for (const kIdx of [0, 3, 4, 7]) {
+          const dt = t - kIdx * step;
+          if (dt >= 0 && dt < 0.22) {
+            const freq = 118 * Math.exp(-dt * 26) + 46;
+            const env = Math.min(1, dt / 0.003) * Math.exp(-dt * 14);
+            s += Math.sin(2 * Math.PI * freq * dt) * env * 0.65;
+          }
+        }
+
+        // 3) Crisp 90s snare/clap on 8th-steps 2 and 6
+        for (const sIdx of [2, 6]) {
+          const dt = t - sIdx * step;
+          if (dt >= 0 && dt < 0.16) {
+            const env = Math.exp(-dt * 24);
+            const tone = Math.sin(2 * Math.PI * 195 * dt) * Math.exp(-dt * 35) * 0.45;
+            const snap = (Math.random() * 2 - 1) * env * 0.42;
+            s += tone + snap;
+          }
+        }
+
+        // 4) Tight closed hi-hat on every 8th-step
+        for (let hIdx = 0; hIdx < 8; hIdx++) {
+          const dt = t - hIdx * step;
+          if (dt >= 0 && dt < 0.045) {
+            const env = Math.exp(-dt * 85);
+            s += (Math.random() * 2 - 1) * env * 0.14;
+          }
+        }
+
+        // 5) Retro 90s brassy synth-chord stab on step 7 (right before the dead-stop punchline!)
+        const stabDt = t - 7 * step;
+        if (stabDt >= 0 && stabDt < 0.26) {
+          const env = Math.min(1, stabDt / 0.008) * Math.exp(-stabDt * 10);
+          // E minor 7 chord (E4, G4, B4, D5)
+          const chord =
+            Math.sin(2 * Math.PI * 329.63 * stabDt) +
+            Math.sin(2 * Math.PI * 392.00 * stabDt) * 0.8 +
+            Math.sin(2 * Math.PI * 493.88 * stabDt) * 0.8 +
+            Math.sin(2 * Math.PI * 587.33 * stabDt) * 0.65 +
+            Math.sin(2 * Math.PI * 659.25 * stabDt) * 0.35;
+          s += chord * env * 0.16;
+        }
+
+        out[i] = Math.tanh(s * 1.15) * 0.88;
       }
       return out;
     }

@@ -27,7 +27,7 @@ const VALID_ANIMS = [
   'relax', 'angry', 'blush', 'clapping', 'goodbye', 'jump',
   'look_around', 'sad', 'sleepy', 'surprised', 'thinking',
 ];
-const VALID_SFX = ['vine_boom', 'record_scratch', 'whoosh', 'pop', 'ding', 'rimshot', 'alert'];
+const VALID_SFX = ['vine_boom', 'record_scratch', 'whoosh', 'pop', 'ding', 'rimshot', 'alert', 'funk_drop'];
 const VALID_SHOTS = [
   'auto', 'wide', 'two_shot', 'medium', 'close_up', 'extreme_close_up',
   'over_shoulder', 'dolly_in', 'dolly_out', 'handheld', 'orbit',
