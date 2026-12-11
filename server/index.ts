@@ -198,18 +198,33 @@ app.post('/api/book-drop/scan', async (req, res) => {
       return;
     }
     const entries = await readdir(resolvedDir, { withFileTypes: true });
+    const chapterNum = (name: string): number => {
+      const m = name.match(/^chapter[\s_-]*(\d+)/i);
+      return m ? parseInt(m[1], 10) : Number.MAX_SAFE_INTEGER;
+    };
     const files = entries
-      .filter((e) => e.isFile() && /\.(md|txt)$/i.test(e.name))
+      .filter((e) => e.isFile() && /^chapter/i.test(e.name) && /\.(md|txt)$/i.test(e.name))
       .map((e) => e.name)
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+      .sort((a, b) => {
+        const diff = chapterNum(a) - chapterNum(b);
+        return diff !== 0 ? diff : a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+      });
 
-    const chapters: Array<{ name: string; filePath: string; title: string; chars: number }> = [];
-    for (const name of files) {
+    const chapters: Array<{ name: string; filePath: string; title: string; chars: number; chapterNumber: number }> = [];
+    for (let idx = 0; idx < files.length; idx++) {
+      const name = files[idx];
       const filePath = join(resolvedDir, name);
       const text = await readFile(filePath, 'utf8');
       const heading = text.match(/^#\s+(.+)$/m)?.[1]?.trim();
       const title = heading || name.replace(/\.(md|txt)$/i, '').replace(/[_-]+/g, ' ');
-      chapters.push({ name, filePath, title, chars: text.length });
+      const num = chapterNum(name);
+      chapters.push({
+        name,
+        filePath,
+        title,
+        chars: text.length,
+        chapterNumber: num === Number.MAX_SAFE_INTEGER ? idx + 1 : num,
+      });
     }
     res.json({
       folderPath: resolvedDir,

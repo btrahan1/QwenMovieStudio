@@ -12,6 +12,7 @@ import { renderWithComfyUI, type ComfyStyleMode } from './comfy-render';
 
 interface DropChapter {
   id: string;
+  chapterNumber: number;
   name: string;
   title: string;
   chars: number;
@@ -23,6 +24,11 @@ interface DropChapter {
   statusText: string;
   mp4Url?: string;
   projectName?: string;
+}
+
+function extractChapterNumber(filename: string, fallback: number): number {
+  const m = filename.match(/^chapter[\s_-]*(\d+)/i);
+  return m ? parseInt(m[1], 10) : fallback;
 }
 
 export interface BookDropHooks {
@@ -163,13 +169,14 @@ export function initBookDrop(hooks: BookDropHooks): void {
       });
       const data = (await res.json()) as {
         bookName?: string;
-        chapters?: Array<{ name: string; filePath: string; title: string; chars: number }>;
+        chapters?: Array<{ name: string; filePath: string; title: string; chars: number; chapterNumber?: number }>;
         error?: string;
       };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       if (!seriesInput.value.trim() && data.bookName) seriesInput.value = data.bookName;
       chapters = (data.chapters ?? []).map((c, i) => ({
         id: `ch-${i + 1}`,
+        chapterNumber: c.chapterNumber ?? extractChapterNumber(c.name, i + 1),
         name: c.name,
         title: c.title,
         chars: c.chars,
@@ -178,7 +185,9 @@ export function initBookDrop(hooks: BookDropHooks): void {
         status: 'queued',
         statusText: 'Ready',
       }));
-      summaryEl.textContent = `Found ${chapters.length} chapter file(s) in ${folderPath}`;
+      summaryEl.textContent = chapters.length > 0
+        ? `Found ${chapters.length} sequential chapter file(s) in ${folderPath}`
+        : `No files starting with "chapter" (.md/.txt) found in ${folderPath}`;
       renderList();
     } catch (err) {
       errorEl.textContent = err instanceof Error ? err.message : String(err);
@@ -192,10 +201,13 @@ export function initBookDrop(hooks: BookDropHooks): void {
   browseInput.addEventListener('change', async () => {
     errorEl.textContent = '';
     const rawFiles = Array.from(browseInput.files ?? [])
-      .filter((f) => /\.(md|txt)$/i.test(f.name))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+      .filter((f) => /^chapter/i.test(f.name) && /\.(md|txt)$/i.test(f.name))
+      .sort((a, b) => {
+        const diff = extractChapterNumber(a.name, 999999) - extractChapterNumber(b.name, 999999);
+        return diff !== 0 ? diff : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      });
     if (rawFiles.length === 0) {
-      errorEl.textContent = 'No .md or .txt files found in that folder.';
+      errorEl.textContent = 'No .md or .txt files starting with "chapter" found in that folder.';
       return;
     }
     const relPath = (rawFiles[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
@@ -211,6 +223,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
       const title = heading || f.name.replace(/\.(md|txt)$/i, '').replace(/[_-]+/g, ' ');
       chapters.push({
         id: `ch-${i + 1}`,
+        chapterNumber: extractChapterNumber(f.name, i + 1),
         name: f.name,
         title,
         chars: text.length,
@@ -220,7 +233,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
         statusText: 'Ready',
       });
     }
-    summaryEl.textContent = `Loaded ${chapters.length} chapter file(s) from "${folderName}"`;
+    summaryEl.textContent = `Loaded ${chapters.length} sequential chapter file(s) from "${folderName}"`;
     browseInput.value = '';
     renderList();
   });
@@ -337,7 +350,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
           }
 
           const sp = llmData.screenplay;
-          const numPrefix = String(i + 1).padStart(2, '0');
+          const numPrefix = String(ch.chapterNumber).padStart(2, '0');
           const projName = slugify(`${seriesSlug}-ch${numPrefix}-${ch.title}`);
           ch.projectName = projName;
 
