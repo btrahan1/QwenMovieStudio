@@ -1,10 +1,21 @@
 /**
- * Offline TTS via kokoro-js (Kokoro-82M).
- * - dtype fp32 (4x faster than q8 on CPU)
- * - per-voice, optional speed
- * - returns mono Float32 PCM + sampling rate + Kokoro phonemes
+ * Offline TTS via kokoro-js (Kokoro-82M) running in an auto-recycling worker process.
+ *
+ * Isolating onnxruntime-node in a disposable child process prevents ONNX native
+ * C++ arena memory growth during long multi-chapter Book Drop batches: the worker
+ * stays warm for up to 25 lines (~0.4s/line) or 45s idle, then exits and hands
+ * 100% of native memory back to Windows.
  */
-import { KokoroTTS, TextSplitterStream, type GenerateOptions } from 'kokoro-js';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(__dirname, '..');
+const WORKER_SCRIPT = join(__dirname, 'tts-worker.ts');
+const MAX_JOBS_PER_WORKER = 25;
+const IDLE_RECYCLE_MS = 45_000;
 
 export interface TtsResult {
   pcm: Float32Array;
@@ -12,18 +23,99 @@ export interface TtsResult {
   phonemes: string;
 }
 
-let ttsPromise: Promise<KokoroTTS> | null = null;
+interface PendingJob {
+  resolve: (res: TtsResult) => void;
+  reject: (err: Error) => void;
+}
 
-export function getTts(): Promise<KokoroTTS> {
-  if (!ttsPromise) {
-    ttsPromise = KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: 'fp32',
-    }).catch((err) => {
-      ttsPromise = null; // allow retry after a failed load
-      throw err;
-    });
+let workerProc: ChildProcessWithoutNullStreams | null = null;
+let workerJobs = 0;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let nextJobId = 1;
+const pending = new Map<number, PendingJob>();
+let synthQueue: Promise<unknown> = Promise.resolve();
+
+function killWorker(): void {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
   }
-  return ttsPromise;
+  const proc = workerProc;
+  workerProc = null;
+  workerJobs = 0;
+  if (proc && !proc.killed) {
+    try { proc.stdin.end(); } catch { /* ignore */ }
+    setTimeout(() => {
+      if (!proc.killed) {
+        try { proc.kill(); } catch { /* ignore */ }
+      }
+    }, 1500);
+  }
+}
+
+function ensureWorker(): ChildProcessWithoutNullStreams {
+  if (workerProc && !workerProc.killed) return workerProc;
+  const tsxCli = join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const proc = spawn(process.execPath, [tsxCli, WORKER_SCRIPT], {
+    cwd: ROOT,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  workerProc = proc;
+  workerJobs = 0;
+
+  const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) return;
+    try {
+      const msg = JSON.parse(trimmed) as {
+        id?: number;
+        sampleRate?: number;
+        phonemes?: string;
+        pcmBase64?: string;
+        error?: string;
+      };
+      if (typeof msg.id !== 'number') return;
+      const job = pending.get(msg.id);
+      if (!job) return;
+      pending.delete(msg.id);
+      if (msg.error) {
+        job.reject(new Error(msg.error));
+      } else {
+        const buf = Buffer.from(msg.pcmBase64 ?? '', 'base64');
+        const pcm = new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.byteLength / 4));
+        job.resolve({
+          pcm: new Float32Array(pcm),
+          sampleRate: msg.sampleRate ?? 24000,
+          phonemes: msg.phonemes ?? '',
+        });
+      }
+    } catch {
+      // ignore non-JSON stdout lines
+    }
+  });
+
+  proc.stderr.on('data', (d: Buffer) => {
+    const s = d.toString('utf8').trim();
+    if (s) console.warn('[tts-worker]', s.slice(0, 300));
+  });
+
+  proc.on('exit', () => {
+    if (workerProc === proc) {
+      workerProc = null;
+      workerJobs = 0;
+    }
+    for (const [id, job] of pending.entries()) {
+      pending.delete(id);
+      job.reject(new Error('TTS worker exited unexpectedly'));
+    }
+  });
+
+  return proc;
+}
+
+export async function getTts(): Promise<null> {
+  return null;
 }
 
 // All 28 built-in English Kokoro voices (af_ US female, am_ US male,
@@ -74,33 +166,35 @@ export const VOICE_INFO: VoiceInfo[] = [
 export const VOICES: string[] = VOICE_INFO.map((v) => v.id);
 
 export async function synthesize(text: string, voice: string, speed = 1.0): Promise<TtsResult> {
-  const tts = await getTts();
   const v = (VOICES as readonly string[]).includes(voice) ? voice : 'af_heart';
   const sp = Math.min(2.0, Math.max(0.5, speed));
-  // stream() yields { text, phonemes, audio } per sentence — the only place
-  // Kokoro exposes the phonemized text. Concatenate sentence audio into one
-  // mono buffer and join the phonemes.
-  const chunks: Float32Array[] = [];
-  const phonemeParts: string[] = [];
-  let sampleRate = 24000;
-  const streamOpts: GenerateOptions = { voice: v as GenerateOptions['voice'], speed: sp };
-  // The splitter MUST be closed or stream() never finishes after the first sentence.
-  const splitter = new TextSplitterStream();
-  splitter.push(text);
-  splitter.close();
-  for await (const part of tts.stream(splitter, streamOpts)) {
-    chunks.push(part.audio.audio);
-    if (part.phonemes) phonemeParts.push(part.phonemes);
-    sampleRate = part.audio.sampling_rate;
-  }
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  const pcm = new Float32Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    pcm.set(c, off);
-    off += c.length;
-  }
-  return { pcm, sampleRate, phonemes: phonemeParts.join(' ') };
+
+  const run = async (): Promise<TtsResult> => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    const proc = ensureWorker();
+    const id = nextJobId++;
+    const result = await new Promise<TtsResult>((resolveJob, rejectJob) => {
+      pending.set(id, { resolve: resolveJob, reject: rejectJob });
+      proc.stdin.write(JSON.stringify({ id, text, voice: v, speed: sp }) + '\n');
+    });
+    workerJobs++;
+    if (workerJobs >= MAX_JOBS_PER_WORKER) {
+      console.log(`[tts] recycling Kokoro worker after ${workerJobs} lines to keep RAM flat`);
+      killWorker();
+    } else {
+      idleTimer = setTimeout(() => {
+        if (pending.size === 0) killWorker();
+      }, IDLE_RECYCLE_MS);
+    }
+    return result;
+  };
+
+  const next = synthQueue.then(run, run);
+  synthQueue = next.catch(() => undefined);
+  return next;
 }
 
 /** Encode mono Float32 PCM as a 16-bit PCM WAV file. */
