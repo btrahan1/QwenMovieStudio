@@ -73,6 +73,44 @@ export function initBookDrop(hooks: BookDropHooks): void {
   let running = false;
   let cancelRequested = false;
 
+  /** Auto-uncheck chapters that already have a rendered MP4 on disk, and auto-check remaining ones! */
+  async function syncRenderedStatus(): Promise<void> {
+    if (chapters.length === 0) return;
+    const seriesSlug = slugify(seriesInput.value.trim());
+    try {
+      const res = await fetch(`/api/book-drop/rendered?series=${encodeURIComponent(seriesSlug)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        done?: Record<string, { projectName: string; mp4Url: string }>;
+      };
+      const doneMap = data.done ?? {};
+      let alreadyDone = 0;
+      for (const ch of chapters) {
+        const hit = doneMap[String(ch.chapterNumber)];
+        if (hit) {
+          ch.selected = false;
+          ch.status = 'done';
+          ch.mp4Url = hit.mp4Url;
+          ch.projectName = hit.projectName;
+          ch.statusText = '✅ Already rendered (unchecked — check to re-render)';
+          alreadyDone++;
+        } else {
+          ch.selected = true;
+          ch.status = 'queued';
+          ch.mp4Url = undefined;
+          ch.statusText = 'Ready';
+        }
+      }
+      const remaining = chapters.length - alreadyDone;
+      if (alreadyDone > 0) {
+        summaryEl.textContent = `${alreadyDone} already done (unchecked) · ${remaining} remaining (checked and ready!)`;
+      }
+      renderList();
+    } catch {
+      // non-fatal
+    }
+  }
+
   function renderList(): void {
     listEl.innerHTML = '';
     if (chapters.length === 0) {
@@ -189,6 +227,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
         ? `Found ${chapters.length} sequential chapter file(s) in ${folderPath}`
         : `No files starting with "chapter" (.md/.txt) found in ${folderPath}`;
       renderList();
+      await syncRenderedStatus();
     } catch (err) {
       errorEl.textContent = err instanceof Error ? err.message : String(err);
     } finally {
@@ -236,6 +275,11 @@ export function initBookDrop(hooks: BookDropHooks): void {
     summaryEl.textContent = `Loaded ${chapters.length} sequential chapter file(s) from "${folderName}"`;
     browseInput.value = '';
     renderList();
+    await syncRenderedStatus();
+  });
+
+  seriesInput.addEventListener('change', () => {
+    if (!running && chapters.length > 0) void syncRenderedStatus();
   });
 
   stopBtn.addEventListener('click', () => {

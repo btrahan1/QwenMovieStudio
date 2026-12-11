@@ -101,13 +101,14 @@ function ensureWorker(): ChildProcessWithoutNullStreams {
   });
 
   proc.on('exit', () => {
+    // Only reject pending jobs if THIS active worker crashed (not when an older recycled worker exits!)
     if (workerProc === proc) {
       workerProc = null;
       workerJobs = 0;
-    }
-    for (const [id, job] of pending.entries()) {
-      pending.delete(id);
-      job.reject(new Error('TTS worker exited unexpectedly'));
+      for (const [id, job] of pending.entries()) {
+        pending.delete(id);
+        job.reject(new Error('TTS worker exited unexpectedly'));
+      }
     }
   });
 

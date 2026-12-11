@@ -251,6 +251,44 @@ app.post('/api/book-drop/read', async (req, res) => {
   }
 });
 
+// Check which chapter numbers already have a rendered MP4 for a given series slug (for auto-unchecking!)
+app.get('/api/book-drop/rendered', async (req, res) => {
+  try {
+    const rawSeries = typeof req.query.series === 'string' ? req.query.series : '';
+    const slug = rawSeries.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const compact = slug.replace(/-/g, '');
+    const projRoot = join(ROOT, 'projects');
+    const done: Record<number, { projectName: string; mp4Url: string }> = {};
+    if (!existsSync(projRoot)) {
+      res.json({ done });
+      return;
+    }
+    const dirs = await readdir(projRoot, { withFileTypes: true });
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      const chMatch = d.name.match(/-ch(\d+)-/i);
+      if (!chMatch) continue;
+      const chNum = parseInt(chMatch[1], 10);
+      const prefix = d.name.slice(0, chMatch.index).toLowerCase().replace(/-/g, '');
+      const matchesSeries = !compact
+        || prefix === compact
+        || (compact === 'kungfukevin' && prefix === 'manuscript');
+      if (!matchesSeries) continue;
+      const outDir = join(projRoot, d.name, 'out');
+      if (!existsSync(outDir)) continue;
+      const mp4s = (await readdir(outDir)).filter((f) => f.toLowerCase().endsWith('.mp4'));
+      if (mp4s.length === 0) continue;
+      done[chNum] = {
+        projectName: d.name,
+        mp4Url: `/projects/${encodeURIComponent(d.name)}/out/${encodeURIComponent(mp4s[mp4s.length - 1])}`,
+      };
+    }
+    res.json({ done });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // Cached TTS, SFX, and ComfyUI artifacts are served from cache/.
 app.use('/cache/comfy', express.static(COMFY_CACHE_DIR));
 app.use('/cache/sfx', express.static(SFX_DIR));

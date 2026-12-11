@@ -435,7 +435,12 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
           `Encoding MP4 frame ${frame + 1} / ${totalFrames}…`,
           45 + Math.round(((frame + 1) / totalFrames) * 50)
         );
-        await new Promise((r) => setTimeout(r, 0));
+        // Yield via MessageChannel instead of setTimeout(0) so Chrome doesn't throttle backgrounded/minimized tabs to 1Hz!
+        await new Promise<void>((r) => {
+          const ch = new MessageChannel();
+          ch.port1.onmessage = () => r();
+          ch.port2.postMessage(null);
+        });
       }
     }
 
