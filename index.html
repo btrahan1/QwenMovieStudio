@@ -216,6 +216,7 @@
       <button id="ai-write-btn" title="Write a screenplay with the local LLM">&#10024; Write with AI</button>
       <button id="book-skit-btn" title="Turn a book excerpt or chapter into an animated skit / TikTok Book Trailer">&#128214; Book to Skit</button>
       <button id="book-drop-btn" title="Batch-process a whole folder of chapter .md files into WebToon/YouTube MP4s">&#128218; Book Drop</button>
+      <button id="showrunner-btn" title="Prompt -> Write Full Book -> Render Series straight to BartFlix!">&#129668; New AI Series</button>
       <select id="engine-select" title="Render Engine (3D VRM or local ComfyUI)">
         <option value="vrm">3D VRM Stage</option>
         <option value="comfy_photo">ComfyUI · Photorealistic</option>
@@ -471,6 +472,76 @@
         <button id="drop-go-btn" class="primary" disabled>&#128640; GO</button>
         <button id="drop-stop-btn" hidden style="border-color:#ef4444; color:#fca5a5;">Stop Batch</button>
         <button id="drop-close-btn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sr-modal" class="modal-backdrop" hidden>
+    <div class="modal-box ai-box" style="width: min(760px, 96vw); max-height: 92vh; overflow-y: auto;">
+      <h3>&#129668; New AI Series — Prompt &rarr; Book &rarr; BartFlix</h3>
+
+      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+        <button data-sr-preset="rocky" style="font-size:11px; padding:4px 9px;">&#129354; Rocky &times; Tarantino &times; Terminator</button>
+        <button data-sr-preset="drizzit" style="font-size:11px; padding:4px 9px;">&#9876;&#65039; Dark Elf Comedy ("What's a Drizzit?")</button>
+        <button data-sr-preset="taco" style="font-size:11px; padding:4px 9px;">&#127790; Space Marine Dungeon Taco Truck</button>
+      </div>
+
+      <label class="field" for="sr-prompt">Story Mashup / Premise</label>
+      <textarea id="sr-prompt" spellcheck="false" style="min-height:84px;"
+        placeholder="e.g. Make a 10-chapter story derived from the plot and characters of Rocky I, in the style of Tarantino, with inspiration from Terminator..."></textarea>
+
+      <label class="field" for="sr-notes">Extra Notes, Comedy Level, Twists &amp; Vibe (optional)</label>
+      <textarea id="sr-notes" spellcheck="false" style="min-height:54px;"
+        placeholder="e.g. Keep it darkly funny, snappy diner dialogue, neon 80s synth vibe, cliffhangers every chapter..."></textarea>
+
+      <div class="ai-row">
+        <div>
+          <label class="field" for="sr-chapters">Chapters</label>
+          <input type="text" id="sr-chapters" value="10" inputmode="numeric" />
+        </div>
+        <div>
+          <label class="field" for="sr-words">Words / Chapter</label>
+          <input type="text" id="sr-words" value="1000" inputmode="numeric" />
+        </div>
+        <div>
+          <label class="field" for="sr-engine">Render Style</label>
+          <select id="sr-engine">
+            <option value="comfy_webtoon" selected>WebToon Comic (Fast)</option>
+            <option value="comfy_photo">Photorealistic (Fast)</option>
+            <option value="comfy_talk_webtoon">Talking WebToon (Sonic)</option>
+            <option value="comfy_talk_photo">Talking Photo (Sonic)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field" for="sr-format">Video Size</label>
+          <select id="sr-format">
+            <option value="fast720" selected>16:9 720p (TV / YouTube)</option>
+            <option value="1080p">16:9 1080p HD</option>
+            <option value="shorts">9:16 Phone (TikTok)</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="sr-pitch-btn" class="primary" style="background:linear-gradient(135deg, var(--accent), var(--accent-2)); border:none; font-weight:700;">
+        &#10024; 1. Pitch Cast &amp; Outline
+      </button>
+
+      <div id="sr-pitch-preview" hidden style="display:flex; flex-direction:column; gap:8px; background:#141822; border:1px solid var(--border); border-radius:10px; padding:12px;">
+        <input type="text" id="sr-pitch-title" style="font-size:16px; font-weight:800;" />
+        <div id="sr-pitch-logline" style="font-size:12px; color:var(--muted);"></div>
+        <div id="sr-pitch-cast"></div>
+        <div id="sr-pitch-chapters" style="max-height:200px; overflow-y:auto; background:var(--panel-2); border:1px solid var(--border); border-radius:8px;"></div>
+      </div>
+
+      <div class="modal-bar-outer"><div id="sr-progress-bar" class="modal-bar"></div></div>
+      <div id="sr-summary" class="modal-status">Enter a story mashup and click Pitch Cast &amp; Outline to preview your brand-new series!</div>
+      <div id="sr-error" style="color:#ff7b7b; font-size:12px; white-space:pre-wrap;"></div>
+
+      <div class="ai-actions">
+        <button id="sr-go-render" class="primary" disabled>&#128640; 2. Greenlight &mdash; Write Book + Render to BartFlix</button>
+        <button id="sr-go-book" disabled>&#128221; Write Book (.md) Only</button>
+        <button id="sr-stop-btn" hidden style="border-color:#ef4444; color:#fca5a5;">Stop</button>
+        <button id="sr-close-btn">Close</button>
       </div>
     </div>
   </div>

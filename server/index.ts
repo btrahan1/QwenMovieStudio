@@ -20,6 +20,7 @@ import { createRenderRouter } from './render.js';
 import { createLlmRouter } from './llm.js';
 import { createComfyRouter } from './comfy.js';
 import { createSeriesRouter } from './series.js';
+import { createShowrunnerRouter } from './showrunner.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -46,6 +47,7 @@ app.use('/api/render', createRenderRouter());
 app.use('/api/llm', createLlmRouter());
 app.use('/api/comfy', createComfyRouter());
 app.use('/api/series', createSeriesRouter());
+app.use('/api/showrunner', createShowrunnerRouter());
 
 // Finished renders (projects/<name>/out/*.mp4) are served for in-browser preview.
 app.use('/projects', express.static(join(ROOT, 'projects')));

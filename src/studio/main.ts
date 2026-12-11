@@ -31,6 +31,7 @@ import { listSets, LIGHTING_PRESETS, type LightingPresetName } from './sets';
 import { RENDER_FORMATS, renderToMp4 } from './render-client';
 import { renderWithComfyUI, type ComfyStyleMode } from './comfy-render';
 import { initBookDrop } from './book-drop';
+import { initShowrunner } from './showrunner';
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -1163,6 +1164,10 @@ async function boot(): Promise<void> {
   initAiModal();
   initBookModal();
   initBookDrop({
+    onProjectsUpdated: async () => { await loadProjectList(); },
+    onStatus: (msg) => setStatus(msg),
+  });
+  initShowrunner({
     onProjectsUpdated: async () => { await loadProjectList(); },
     onStatus: (msg) => setStatus(msg),
   });
