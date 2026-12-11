@@ -27,6 +27,7 @@ const ROOT = resolve(__dirname, '..');
 
 const LLM_URL = process.env.LLM_URL ?? 'http://localhost:8081/v1';
 const LLM_MODEL = process.env.LLM_MODEL ?? 'qwen4-35b-a3b';
+const LLM_API_KEY = process.env.LLM_API_KEY ?? '';
 
 const VALID_EMOTIONS = ['neutral', 'happy', 'angry', 'sad', 'surprised', 'relaxed'];
 const VALID_GESTURES = ['idle', 'beat', 'point', 'shrug', 'hands_on_hips', 'wave', 'nod', 'sit'];
@@ -336,7 +337,10 @@ export function createLlmRouter(): Router {
     try {
       llmRes = await fetch(`${LLM_URL}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(LLM_API_KEY ? { Authorization: `Bearer ${LLM_API_KEY}` } : {}),
+        },
         signal: controller.signal,
         body: JSON.stringify({
           model: LLM_MODEL,

@@ -13,6 +13,7 @@ import { saveSeriesBible, slugifySeries, stableSeedForCharacter, type SeriesCast
 
 const LLM_URL = process.env.LLM_URL ?? 'http://localhost:8081/v1';
 const LLM_MODEL = process.env.LLM_MODEL ?? 'qwen4-35b-a3b';
+const LLM_API_KEY = process.env.LLM_API_KEY ?? '';
 const BOOKS_ROOT = process.env.BOOKS_ROOT ?? 'C:\\Projects\\Books';
 
 export interface ChapterOutline {
@@ -63,7 +64,10 @@ async function callShowrunnerLlm(
   try {
     const res = await fetch(`${LLM_URL}/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(LLM_API_KEY ? { Authorization: `Bearer ${LLM_API_KEY}` } : {}),
+      },
       signal: controller.signal,
       body: JSON.stringify({
         model: LLM_MODEL,
