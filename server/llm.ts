@@ -340,8 +340,9 @@ export function createLlmRouter(): Router {
         signal: controller.signal,
         body: JSON.stringify({
           model: LLM_MODEL,
-          temperature: 0.8,
-          max_tokens: 4096,
+          temperature: 0.75,
+          max_tokens: 8192,
+          response_format: { type: 'json_object' },
           messages,
         }),
       });
@@ -760,7 +761,8 @@ export function createLlmRouter(): Router {
         let parsed: unknown;
         try {
           parsed = JSON.parse(stripFences(content));
-        } catch {
+        } catch (parseErr) {
+          console.warn(`[llm/book-to-skit] attempt ${attempt + 1} invalid JSON:`, parseErr, '\nRAW:', content.slice(0, 400));
           if (attempt === 0) {
             messages.push({ role: 'assistant', content });
             messages.push({ role: 'user', content: 'Invalid JSON. Return ONLY the raw JSON object.' });
@@ -772,6 +774,7 @@ export function createLlmRouter(): Router {
         const candidate = normalizeScreenplay(parsed as Record<string, unknown>, [defaultChar], bookTitle || excerpt.slice(0, 200));
         const validation = validateScreenplay(candidate);
         if (!validation.ok) {
+          console.warn(`[llm/book-to-skit] attempt ${attempt + 1} validation failed:`, validation.errors);
           if (attempt === 0) {
             messages.push({ role: 'assistant', content });
             messages.push({ role: 'user', content: `Fix these schema errors and return ONLY JSON:\n${validation.errors.join('\n')}` });
