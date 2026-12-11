@@ -215,6 +215,7 @@
       <button id="new-btn" title="Create a new project">New</button>
       <button id="ai-write-btn" title="Write a screenplay with the local LLM">&#10024; Write with AI</button>
       <button id="book-skit-btn" title="Turn a book excerpt or chapter into an animated skit / TikTok Book Trailer">&#128214; Book to Skit</button>
+      <button id="book-drop-btn" title="Batch-process a whole folder of chapter .md files into WebToon/YouTube MP4s">&#128218; Book Drop</button>
       <select id="engine-select" title="Render Engine (3D VRM or local ComfyUI)">
         <option value="vrm">3D VRM Stage</option>
         <option value="comfy_photo">ComfyUI · Photorealistic</option>
@@ -387,6 +388,90 @@
         <button id="book-cancel">Cancel</button>
       </div>
       <div id="book-error" style="color:#ff7b7b; font-size:12px; white-space:pre-wrap;"></div>
+    </div>
+  </div>
+
+  <div id="drop-modal" class="modal-backdrop" hidden>
+    <div class="modal-box ai-box" style="width: min(720px, 96vw); max-height: 90vh; overflow-y: auto;">
+      <h3>&#128218; Book Drop — Whole-Book Batch Factory</h3>
+
+      <label class="field" for="drop-folder-path">Chapter Folder Path (.md / .txt files) — or Browse Folder</label>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="text" id="drop-folder-path" placeholder="e.g. C:\Books\KungFuKevin\chapters" style="flex:1;" />
+        <button id="drop-scan-btn" style="white-space:nowrap;">Scan Folder</button>
+        <label style="white-space:nowrap; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; padding:7px 10px; font-size:13px; cursor:pointer;">
+          &#128193; Browse Folder
+          <input type="file" id="drop-folder-browse" webkitdirectory directory multiple hidden />
+        </label>
+      </div>
+
+      <div class="ai-row">
+        <div>
+          <label class="field" for="drop-series-title">&#128274; Book / Series Name (Auto-Locks Cast Bible)</label>
+          <input type="text" id="drop-series-title" placeholder="e.g. Kung Fu Kevin" />
+        </div>
+        <div>
+          <label class="field" for="drop-mode">Episode Length / Style</label>
+          <select id="drop-mode">
+            <option value="episode" selected>Animated Episode Scene (~60–120s)</option>
+            <option value="tiktok_hook">TikTok Book Hook (~30–55s Cliffhanger)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ai-row">
+        <div>
+          <label class="field" for="drop-engine">Render Engine</label>
+          <select id="drop-engine">
+            <option value="comfy_webtoon" selected>ComfyUI · WebToon Comic (Fast)</option>
+            <option value="comfy_photo">ComfyUI · Photorealistic (Fast)</option>
+            <option value="comfy_talk_webtoon">ComfyUI · Talking WebToon (Sonic)</option>
+            <option value="comfy_talk_photo">ComfyUI · Talking Photorealistic (Sonic)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field" for="drop-format">Video Aspect / Size</label>
+          <select id="drop-format">
+            <option value="fast720" selected>16:9 Widescreen 720p Fast (YouTube)</option>
+            <option value="1080p">16:9 Widescreen 1080p HD (YouTube)</option>
+            <option value="shorts">9:16 Phone (TikTok / Shorts / Reels)</option>
+            <option value="square">1:1 Square</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ai-row">
+        <div>
+          <label class="field" for="drop-cta">CTA Tagline / URL</label>
+          <input type="text" id="drop-cta" value="Available on Kindle Unlimited" />
+        </div>
+        <div>
+          <label class="field" for="drop-cover-file">Book Cover (optional PNG/JPG)</label>
+          <input type="file" id="drop-cover-file" accept="image/*" style="font-size:12px;" />
+        </div>
+      </div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px;">
+        <label class="toggle" style="color:var(--text);">
+          <input type="checkbox" id="drop-captions" checked /> Burn Kinetic Captions + LitRPG System Boxes
+        </label>
+        <div style="display:flex; gap:6px;">
+          <button id="drop-select-all" style="font-size:11px; padding:4px 8px;">Select All</button>
+          <button id="drop-select-none" style="font-size:11px; padding:4px 8px;">Deselect All</button>
+        </div>
+      </div>
+
+      <div id="drop-chapter-list" style="max-height:210px; overflow-y:auto; background:var(--panel-2); border:1px solid var(--border); border-radius:8px;"></div>
+
+      <div class="modal-bar-outer"><div id="drop-progress-bar" class="modal-bar"></div></div>
+      <div id="drop-summary" class="modal-status">Pick a folder of .md chapters, verify your defaults above, and click GO!</div>
+      <div id="drop-error" style="color:#ff7b7b; font-size:12px; white-space:pre-wrap;"></div>
+
+      <div class="ai-actions">
+        <button id="drop-go-btn" class="primary" disabled>&#128640; GO</button>
+        <button id="drop-stop-btn" hidden style="border-color:#ef4444; color:#fca5a5;">Stop Batch</button>
+        <button id="drop-close-btn">Close</button>
+      </div>
     </div>
   </div>
 

@@ -25,6 +25,10 @@ export interface ComfyRenderOptions {
   format: RenderFormat;
   captionsEnabled: boolean;
   audioClips: Array<{ wavPath: string; startSec: number }>;
+  /** Batch/headless mode: suppress progress & preview modals and stream status via callbacks. */
+  suppressModals?: boolean;
+  onProgress?: (status: string, pct: number) => void;
+  shouldCancel?: () => boolean;
 }
 
 const SET_DESCRIPTIONS: Record<string, string> = {
@@ -171,7 +175,10 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 }
 
 export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<RenderResult | null> {
-  const { mode, screenplay, timeline, projectName, format, captionsEnabled, audioClips } = opts;
+  const {
+    mode, screenplay, timeline, projectName, format, captionsEnabled, audioClips,
+    suppressModals = false, onProgress, shouldCancel,
+  } = opts;
   if (!projectName) throw new Error('Save the project first before rendering.');
 
   // 1. Check ComfyUI availability first.
@@ -184,7 +191,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
     throw new Error(`ComfyUI is online, but no checkpoints were found in models/checkpoints/ yet (download may still be finishing).`);
   }
 
-  // Modal UI
+  // Modal UI (skipped in headless Book Drop batch mode)
   const root = document.createElement('div');
   root.className = 'modal-backdrop';
   const box = document.createElement('div');
@@ -210,6 +217,12 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
   cancelBtn.className = 'modal-cancel';
   cancelBtn.textContent = 'Cancel';
   let cancelled = false;
+  const isCancelled = () => cancelled || Boolean(shouldCancel?.());
+  const report = (msg: string, pct: number) => {
+    statusEl.textContent = msg;
+    bar.style.width = `${pct}%`;
+    onProgress?.(msg, pct);
+  };
   cancelBtn.addEventListener('click', () => {
     cancelled = true;
     cancelBtn.disabled = true;
@@ -218,7 +231,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
   });
   box.append(titleEl, statusEl, barOuter, cancelBtn);
   root.appendChild(box);
-  document.body.appendChild(root);
+  if (!suppressModals) document.body.appendChild(root);
 
   let jobId: string | null = null;
   try {
@@ -236,7 +249,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
     let lastSceneId: string | undefined = undefined;
 
     for (let i = 0; i < lineBeats.length; i++) {
-      if (cancelled) return null;
+      if (isCancelled()) return null;
       const b = lineBeats[i];
       if (b.sceneId !== lastSceneId) {
         lastSceneId = b.sceneId;
@@ -245,8 +258,10 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
       if (b.visualPrompt && b.visualPrompt.trim()) {
         lastVisualEnv = b.visualPrompt.trim().slice(0, 220);
       }
-      statusEl.textContent = `Pass 1/2 — Generating AI shot ${i + 1} / ${lineBeats.length} via Flux…`;
-      bar.style.width = `${Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))}%`;
+      report(
+        `Pass 1/${isTalking ? 2 : 1} — Generating AI shot ${i + 1} / ${lineBeats.length} via Flux…`,
+        Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))
+      );
 
       const prompt = buildBeatPrompt(mode, screenplay, b, lastVisualEnv);
       // Lock the seed to the character's permanent Series Bible seed (even across chapters & featured action shots!)
@@ -285,15 +300,17 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
     // 2b. PASS 2: Animate ALL talking clips in one batch (keeps Sonic/SVD hot in VRAM — ~3x faster!).
     if (isTalking) {
       for (let i = 0; i < lineBeats.length; i++) {
-        if (cancelled) return null;
+        if (isCancelled()) return null;
         const b = lineBeats[i];
         const imgUrl = beatImageUrls.get(b.index);
         if (!imgUrl || !b.tts?.wavUrl) continue;
         // Skip Sonic lip-sync on off-screen narrator / custom action scene illustrations
         const speakerMember = screenplay.cast.find((c) => c.id === b.who);
         if (b.visualPrompt || speakerMember?.isNarrator || b.who === 'narrator') continue;
-        statusEl.textContent = `Pass 2/2 — Animating talking face ${i + 1} / ${lineBeats.length} via Sonic…`;
-        bar.style.width = `${25 + Math.round((i / Math.max(1, lineBeats.length)) * 35)}%`;
+        report(
+          `Pass 2/2 — Animating talking face ${i + 1} / ${lineBeats.length} via Sonic…`,
+          25 + Math.round((i / Math.max(1, lineBeats.length)) * 35)
+        );
         try {
           const tRes = await fetch('/api/comfy/talk', {
             method: 'POST',
@@ -352,7 +369,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
     let currentBeatDur = 2;
 
     for (let frame = 0; frame < totalFrames; frame++) {
-      if (cancelled) {
+      if (isCancelled()) {
         void fetch(`/api/render/cancel/${jobId}`, { method: 'POST' }).catch(() => undefined);
         return null;
       }
@@ -414,19 +431,25 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
       if (!fr.ok) throw new Error(`Frame ${frame} rejected`);
 
       if (frame % 10 === 0 || frame === totalFrames - 1) {
-        statusEl.textContent = `Encoding MP4 frame ${frame + 1} / ${totalFrames}…`;
-        bar.style.width = `${45 + Math.round(((frame + 1) / totalFrames) * 50)}%`;
+        report(
+          `Encoding MP4 frame ${frame + 1} / ${totalFrames}…`,
+          45 + Math.round(((frame + 1) / totalFrames) * 50)
+        );
         await new Promise((r) => setTimeout(r, 0));
       }
     }
 
-    statusEl.textContent = 'Muxing voices + SFX…';
-    bar.style.width = '100%';
+    report('Muxing voices + SFX…', 98);
     const finRes = await fetch(`/api/render/finish/${jobId}`, { method: 'POST' });
     const fin = (await finRes.json()) as Partial<RenderResult> & { error?: string };
     if (!finRes.ok || !fin.mp4Url) throw new Error(fin.error ?? 'Render finish failed');
 
-    root.remove();
+    report('Done!', 100);
+    if (root.isConnected) root.remove();
+
+    if (suppressModals) {
+      return { mp4Url: fin.mp4Url, filePath: fin.filePath ?? '', sizeBytes: fin.sizeBytes ?? 0 };
+    }
 
     // Show finished MP4 preview modal
     const resModal = document.createElement('div');

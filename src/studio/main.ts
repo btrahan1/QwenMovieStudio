@@ -30,6 +30,7 @@ import {
 import { listSets, LIGHTING_PRESETS, type LightingPresetName } from './sets';
 import { RENDER_FORMATS, renderToMp4 } from './render-client';
 import { renderWithComfyUI, type ComfyStyleMode } from './comfy-render';
+import { initBookDrop } from './book-drop';
 
 // ---------------------------------------------------------------------------
 // DOM
@@ -1161,6 +1162,10 @@ async function boot(): Promise<void> {
   initTabs();
   initAiModal();
   initBookModal();
+  initBookDrop({
+    onProjectsUpdated: async () => { await loadProjectList(); },
+    onStatus: (msg) => setStatus(msg),
+  });
   initRenderBar();
 
   saveBtn.addEventListener('click', () => void saveCurrentProject());

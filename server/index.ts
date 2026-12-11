@@ -8,8 +8,8 @@ import express from 'express';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile, readdir, readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { mkdir, writeFile, readdir, readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { synthesize, encodeWav, VOICE_INFO } from './tts.js';
@@ -174,6 +174,64 @@ app.post('/api/tts', async (req, res) => {
     });
   } catch (err) {
     console.error('[tts] failed:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Book Drop: scan a local folder of chapter .md / .txt files in natural numeric order
+app.post('/api/book-drop/scan', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawDir = typeof body.folderPath === 'string' ? body.folderPath.trim().replace(/^["']|["']$/g, '') : '';
+    if (!rawDir) {
+      res.status(400).json({ error: 'folderPath is required' });
+      return;
+    }
+    const resolvedDir = resolve(rawDir);
+    if (!existsSync(resolvedDir)) {
+      res.status(404).json({ error: `Folder not found: ${resolvedDir}` });
+      return;
+    }
+    const st = await stat(resolvedDir);
+    if (!st.isDirectory()) {
+      res.status(400).json({ error: `Not a folder: ${resolvedDir}` });
+      return;
+    }
+    const entries = await readdir(resolvedDir, { withFileTypes: true });
+    const files = entries
+      .filter((e) => e.isFile() && /\.(md|txt)$/i.test(e.name))
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+    const chapters: Array<{ name: string; filePath: string; title: string; chars: number }> = [];
+    for (const name of files) {
+      const filePath = join(resolvedDir, name);
+      const text = await readFile(filePath, 'utf8');
+      const heading = text.match(/^#\s+(.+)$/m)?.[1]?.trim();
+      const title = heading || name.replace(/\.(md|txt)$/i, '').replace(/[_-]+/g, ' ');
+      chapters.push({ name, filePath, title, chars: text.length });
+    }
+    res.json({
+      folderPath: resolvedDir,
+      bookName: basename(resolvedDir).replace(/[_-]+/g, ' '),
+      chapters,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/book-drop/read', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const filePath = typeof body.filePath === 'string' ? body.filePath.trim() : '';
+    if (!filePath || !/\.(md|txt)$/i.test(filePath) || !existsSync(filePath)) {
+      res.status(404).json({ error: 'Chapter file not found' });
+      return;
+    }
+    const text = await readFile(filePath, 'utf8');
+    res.json({ filePath, text });
+  } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
