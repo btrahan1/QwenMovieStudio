@@ -33,6 +33,28 @@ async function fetchComfyCheckpoints(): Promise<string[]> {
   }
 }
 
+async function fetchReduxModels(): Promise<{ styleModel: string | null; clipVision: string | null }> {
+  try {
+    const [smRes, cvRes] = await Promise.all([
+      fetch(`${COMFY_URL}/object_info/StyleModelLoader`, { signal: AbortSignal.timeout(2500) }),
+      fetch(`${COMFY_URL}/object_info/CLIPVisionLoader`, { signal: AbortSignal.timeout(2500) }),
+    ]);
+    const smData = smRes.ok
+      ? ((await smRes.json()) as { StyleModelLoader?: { input?: { required?: { style_model_name?: [string[]] } } } })
+      : null;
+    const cvData = cvRes.ok
+      ? ((await cvRes.json()) as { CLIPVisionLoader?: { input?: { required?: { clip_name?: [string[]] } } } })
+      : null;
+    const styles = smData?.StyleModelLoader?.input?.required?.style_model_name?.[0] ?? [];
+    const clips = cvData?.CLIPVisionLoader?.input?.required?.clip_name?.[0] ?? [];
+    const styleModel = styles.find((s) => /redux/i.test(s)) ?? styles[0] ?? null;
+    const clipVision = clips.find((c) => /sigclip/i.test(c)) ?? clips[0] ?? null;
+    return { styleModel, clipVision };
+  } catch {
+    return { styleModel: null, clipVision: null };
+  }
+}
+
 function buildWorkflow(opts: {
   ckpt: string;
   prompt: string;
@@ -42,13 +64,18 @@ function buildWorkflow(opts: {
   seed: number;
   steps: number;
   cfg: number;
+  refImageName?: string;
+  refStrength?: number;
+  styleModel?: string;
+  clipVision?: string;
 }): Record<string, unknown> {
   // Align dimensions to multiples of 64 for Flux/SDXL latent compatibility.
   const w = Math.max(512, Math.round(opts.width / 64) * 64);
   const h = Math.max(512, Math.round(opts.height / 64) * 64);
   const isFlux = /flux/i.test(opts.ckpt);
+  const useRedux = Boolean(isFlux && opts.refImageName && opts.styleModel && opts.clipVision);
 
-  return {
+  const workflow: Record<string, unknown> = {
     '1': {
       class_type: 'CheckpointLoaderSimple',
       inputs: { ckpt_name: opts.ckpt },
@@ -75,7 +102,7 @@ function buildWorkflow(opts: {
         scheduler: isFlux ? 'simple' : 'normal',
         denoise: 1.0,
         model: ['1', 0],
-        positive: ['2', 0],
+        positive: useRedux ? ['12', 0] : ['2', 0],
         negative: ['3', 0],
         latent_image: ['4', 0],
       },
@@ -89,6 +116,37 @@ function buildWorkflow(opts: {
       inputs: { filename_prefix: 'qwen_movie_studio', images: ['6', 0] },
     },
   };
+
+  if (useRedux) {
+    workflow['8'] = {
+      class_type: 'StyleModelLoader',
+      inputs: { style_model_name: opts.styleModel },
+    };
+    workflow['9'] = {
+      class_type: 'CLIPVisionLoader',
+      inputs: { clip_name: opts.clipVision },
+    };
+    workflow['10'] = {
+      class_type: 'LoadImage',
+      inputs: { image: opts.refImageName },
+    };
+    workflow['11'] = {
+      class_type: 'CLIPVisionEncode',
+      inputs: { clip_vision: ['9', 0], image: ['10', 0], crop: 'center' },
+    };
+    workflow['12'] = {
+      class_type: 'StyleModelApply',
+      inputs: {
+        conditioning: ['2', 0],
+        style_model: ['8', 0],
+        clip_vision_output: ['11', 0],
+        strength: opts.refStrength ?? 0.48,
+        strength_type: 'multiply',
+      },
+    };
+  }
+
+  return workflow;
 }
 
 export function createComfyRouter(): Router {
@@ -110,7 +168,15 @@ export function createComfyRouter(): Router {
       res.json({ online: false, url: COMFY_URL, checkpoints: [] });
       return;
     }
-    res.json({ online: true, url: COMFY_URL, checkpoints });
+    const redux = await fetchReduxModels();
+    res.json({
+      online: true,
+      url: COMFY_URL,
+      checkpoints,
+      reduxReady: Boolean(redux.styleModel && redux.clipVision),
+      styleModel: redux.styleModel,
+      clipVision: redux.clipVision,
+    });
   });
 
   router.post('/frame', async (req, res) => {
@@ -123,6 +189,8 @@ export function createComfyRouter(): Router {
     const height = typeof body.height === 'number' ? body.height : 1344;
     const seed = typeof body.seed === 'number' ? Math.floor(body.seed) : 42;
     const requestedCkpt = typeof body.checkpoint === 'string' ? body.checkpoint : '';
+    const refImageUrl = typeof body.refImageUrl === 'string' ? body.refImageUrl.trim() : '';
+    const refStrength = typeof body.refStrength === 'number' ? Math.max(0.1, Math.min(1.0, body.refStrength)) : 0.48;
 
     if (!prompt) {
       res.status(400).json({ error: 'prompt is required' });
@@ -144,8 +212,27 @@ export function createComfyRouter(): Router {
       const steps = typeof body.steps === 'number' ? body.steps : (isFlux ? 4 : 20);
       const cfg = typeof body.cfg === 'number' ? body.cfg : (isFlux ? 1.0 : 7.0);
 
+      // Optional Flux.1 Redux Reference Portrait conditioning!
+      let refImageName: string | undefined;
+      let styleModel: string | undefined;
+      let clipVision: string | undefined;
+      if (isFlux && refImageUrl) {
+        const localRef = join(ROOT, refImageUrl.replace(/^\//, '').split('?')[0]);
+        if (existsSync(localRef)) {
+          const redux = await fetchReduxModels();
+          if (redux.styleModel && redux.clipVision) {
+            await mkdir(COMFY_INPUT_DIR, { recursive: true });
+            const refHash = createHash('sha1').update(refImageUrl).digest('hex').slice(0, 12);
+            refImageName = `qms_ref_${refHash}.png`;
+            await copyFile(localRef, join(COMFY_INPUT_DIR, refImageName));
+            styleModel = redux.styleModel;
+            clipVision = redux.clipVision;
+          }
+        }
+      }
+
       const key = createHash('sha1')
-        .update(`${ckpt}|${width}x${height}|${seed}|${steps}|${prompt}`)
+        .update(`${ckpt}|${width}x${height}|${seed}|${steps}|${refImageName ? `${refImageUrl}@${refStrength}` : ''}|${prompt}`)
         .digest('hex')
         .slice(0, 20);
       await mkdir(COMFY_CACHE, { recursive: true });
@@ -153,11 +240,14 @@ export function createComfyRouter(): Router {
       const imageUrl = `/cache/comfy/${key}.png`;
 
       if (existsSync(outPath)) {
-        res.json({ imageUrl, cached: true, checkpoint: ckpt });
+        res.json({ imageUrl, cached: true, checkpoint: ckpt, reduxUsed: Boolean(refImageName) });
         return;
       }
 
-      const workflow = buildWorkflow({ ckpt, prompt, negativePrompt, width, height, seed, steps, cfg });
+      const workflow = buildWorkflow({
+        ckpt, prompt, negativePrompt, width, height, seed, steps, cfg,
+        refImageName, refStrength, styleModel, clipVision,
+      });
       const qRes = await fetch(`${COMFY_URL}/prompt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

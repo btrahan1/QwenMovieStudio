@@ -79,11 +79,15 @@ function describeCastMember(sp: Screenplay, castId?: string, beat?: TimelineBeat
     || m.appearance?.trim()
     || CHARACTER_BIBLES[m.character]
     || (/^(af_|bf_)/.test(m.voice) ? CHARACTER_BIBLES.avatar_a : CHARACTER_BIBLES.avatar_c);
+  // Prevent non-human animals (e.g. Midnight the Magic Panther) from morphing into anime cat-girls!
+  const isAnimal = /\b(panther|wolf|dog|cat|fox|tiger|lion|bear|horse|dragon|hound|feline)\b/i.test(lockedIdentity)
+    && !/\b(human|elf|drow|goblin|orc|dwarf)\b/i.test(lockedIdentity);
+  const animalGuard = isAnimal ? ', four-legged quadrupedal real animal, NOT humanoid, NOT anthropomorphized' : '';
   const activeOutfit = beat?.outfit?.trim()
     || (m.id ? scene?.outfits?.[m.id]?.trim() : '')
     || m.defaultOutfit?.trim()
     || '';
-  const outfitClause = activeOutfit ? `, wearing ${activeOutfit}` : '';
+  const outfitClause = activeOutfit && !/^none\b/i.test(activeOutfit) ? `, wearing ${activeOutfit}` : '';
   const costumeDesc = !activeOutfit && m.costume && m.costume !== 'none'
     ? `, wearing a realistic ${m.costume} uniform`
     : '';
@@ -91,7 +95,7 @@ function describeCastMember(sp: Screenplay, castId?: string, beat?: TimelineBeat
   const posture = staging?.posture === 'sit'
     ? ', seated casually in a black ergonomic office chair in front of a wooden desk with a glowing computer monitor'
     : '';
-  return `${lockedIdentity}${outfitClause}${costumeDesc}${posture}`;
+  return `${lockedIdentity}${animalGuard}${outfitClause}${costumeDesc}${posture}`;
 }
 
 /** Find a cast member referenced by a visualPrompt (explicit featuredWho, name mention, or speaking character fallback!). */
@@ -189,15 +193,16 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
   } = opts;
   if (!projectName) throw new Error('Save the project first before rendering.');
 
-  // 1. Check ComfyUI availability first.
+  // 1. Check ComfyUI availability & Flux Redux reference-portrait readiness.
   const stRes = await fetch('/api/comfy/status');
-  const st = (await stRes.json()) as { online: boolean; url: string; checkpoints: string[] };
+  const st = (await stRes.json()) as { online: boolean; url: string; checkpoints: string[]; reduxReady?: boolean };
   if (!st.online) {
     throw new Error(`ComfyUI is not running at ${st.url}. Start ComfyUI first, then click Render MP4!`);
   }
   if (!st.checkpoints.length) {
     throw new Error(`ComfyUI is online, but no checkpoints were found in models/checkpoints/ yet (download may still be finishing).`);
   }
+  const reduxReady = Boolean(st.reduxReady);
 
   // Modal UI (skipped in headless Book Drop batch mode)
   const root = document.createElement('div');
@@ -256,6 +261,74 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
     let lastVisualEnv = '';
     let lastSceneId: string | undefined = undefined;
 
+    // 1b. Reference Portrait Locking (Flux.1 Redux): load or auto-generate 1 canonical portrait per character!
+    const refUrlByChar = new Map<string, string>();
+    const seriesSlugForRefs = screenplay.seriesSlug || projectName;
+    if (reduxReady) {
+      // Load any existing saved Reference Portraits from the Series Cast Bible
+      try {
+        const bRes = await fetch(`/api/series/${encodeURIComponent(seriesSlugForRefs)}`);
+        if (bRes.ok) {
+          const bible = (await bRes.json()) as { cast?: Array<{ id: string; refImageUrl?: string }> };
+          for (const c of bible.cast ?? []) {
+            if (c.refImageUrl) refUrlByChar.set(c.id.toLowerCase(), c.refImageUrl);
+          }
+        }
+      } catch {
+        // ok if no bible yet
+      }
+      for (const c of screenplay.cast) {
+        if (c.refImageUrl) refUrlByChar.set(c.id.toLowerCase(), c.refImageUrl);
+      }
+
+      // Auto-generate missing Reference Portraits for non-narrator cast appearing in this episode
+      const neededChars = new Set<string>();
+      for (const b of lineBeats) {
+        const tm = b.visualPrompt ? detectFeaturedMember(screenplay, b) : screenplay.cast.find((c) => c.id === b.who);
+        if (tm && !tm.isNarrator && tm.id !== 'narrator') neededChars.add(tm.id);
+      }
+
+      const isPhoto = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
+      const refStyle = isPhoto
+        ? 'photorealistic studio character portrait, 35mm lens, crisp focus, even soft lighting, clean neutral dark studio background'
+        : 'vibrant Korean WebToon manhwa character reference sheet portrait, clean sharp ink lineart, rich cel-shaded colors, clean neutral studio background';
+
+      let refIdx = 0;
+      const missingIds = [...neededChars].filter((cid) => !refUrlByChar.has(cid.toLowerCase()));
+      for (const cid of missingIds) {
+        if (isCancelled()) return null;
+        const member = screenplay.cast.find((c) => c.id === cid);
+        if (!member) continue;
+        refIdx++;
+        report(`Locking Reference Portrait ${refIdx} / ${missingIds.length}: ${member.name}…`, Math.round((refIdx / Math.max(1, missingIds.length)) * 8));
+        const charDesc = describeCastMember(screenplay, member.id);
+        const refPrompt = `${refStyle}, clear front-facing waist-up portrait of ${charDesc}, neutral confident expression, high detail, no text`;
+        const refSeed = typeof member.seed === 'number'
+          ? member.seed
+          : stableCharacterSeed(`${seriesSlugForRefs}:${member.id}`);
+        const rfRes = await fetch('/api/comfy/frame', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: refPrompt, width: 768, height: 1024, seed: refSeed }),
+        });
+        const rfData = (await rfRes.json()) as { imageUrl?: string };
+        if (rfRes.ok && rfData.imageUrl) {
+          // Persist permanently to series/<slug>/refs/<charId>.png for all future chapters!
+          try {
+            const saveRef = await fetch(`/api/series/${encodeURIComponent(seriesSlugForRefs)}/ref/${encodeURIComponent(member.id)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ imageUrl: rfData.imageUrl }),
+            });
+            const savedData = (await saveRef.json()) as { refImageUrl?: string };
+            refUrlByChar.set(member.id.toLowerCase(), savedData.refImageUrl ?? rfData.imageUrl);
+          } catch {
+            refUrlByChar.set(member.id.toLowerCase(), rfData.imageUrl);
+          }
+        }
+      }
+    }
+
     for (let i = 0; i < lineBeats.length; i++) {
       if (isCancelled()) return null;
       const b = lineBeats[i];
@@ -267,8 +340,8 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
         lastVisualEnv = b.visualPrompt.trim().slice(0, 220);
       }
       report(
-        `Pass 1/${isTalking ? 2 : 1} — Generating AI shot ${i + 1} / ${lineBeats.length} via Flux…`,
-        Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 25 : 45))
+        `Pass 1/${isTalking ? 2 : 1} — Generating AI shot ${i + 1} / ${lineBeats.length} via Flux${reduxReady ? ' + Redux' : ''}…`,
+        8 + Math.round((i / Math.max(1, lineBeats.length)) * (isTalking ? 20 : 37))
       );
 
       const prompt = buildBeatPrompt(mode, screenplay, b, lastVisualEnv);
@@ -284,6 +357,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
               ? `${projectName}:scene:${b.index}`
               : `${seriesKey}:${targetMember?.id ?? b.who ?? 'scene'}`
           );
+      const refImageUrl = targetMember ? refUrlByChar.get(targetMember.id.toLowerCase()) : undefined;
       beatSeeds.set(b.index, actorSeed);
       const fRes = await fetch('/api/comfy/frame', {
         method: 'POST',
@@ -293,6 +367,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
           width: genW,
           height: genH,
           seed: actorSeed,
+          ...(refImageUrl ? { refImageUrl, refStrength: 0.48 } : {}),
         }),
       });
       const fData = (await fRes.json()) as { imageUrl?: string; error?: string };

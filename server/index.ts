@@ -49,8 +49,9 @@ app.use('/api/comfy', createComfyRouter());
 app.use('/api/series', createSeriesRouter());
 app.use('/api/showrunner', createShowrunnerRouter());
 
-// Finished renders (projects/<name>/out/*.mp4) are served for in-browser preview.
+// Finished renders (projects/<name>/out/*.mp4) and Series Reference Portraits (series/<slug>/refs/*.png)
 app.use('/projects', express.static(join(ROOT, 'projects')));
+app.use('/series', express.static(join(ROOT, 'series')));
 
 // All 28 Kokoro voices with friendly labels, grouped by accent/gender.
 app.get('/api/voices', (_req, res) => {

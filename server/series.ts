@@ -14,7 +14,7 @@
  */
 import { Router } from 'express';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,6 +34,8 @@ export interface SeriesCastMember {
   defaultOutfit?: string;
   /** Locked Flux seed so this character renders with the same facial structure across chapters. */
   seed: number;
+  /** Optional saved Reference Portrait PNG URL (e.g. /series/<slug>/refs/<charId>.png) for Flux Redux locking! */
+  refImageUrl?: string;
   isNarrator?: boolean;
 }
 
@@ -109,6 +111,7 @@ export async function saveSeriesBible(bible: SeriesBible): Promise<SeriesBible> 
       seed: typeof c.seed === 'number' && Number.isFinite(c.seed)
         ? Math.floor(c.seed)
         : stableSeedForCharacter(clean, c.id),
+      ...(c.refImageUrl?.trim() ? { refImageUrl: c.refImageUrl.trim() } : {}),
       ...(c.isNarrator || c.id === 'narrator' ? { isNarrator: true } : {}),
     })),
   };
@@ -240,6 +243,42 @@ export function createSeriesRouter(): Router {
       };
       const bible = await mergeCastIntoSeries(req.params.slug, seriesTitle, sp.cast ?? []);
       res.json(bible);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Save a character's Reference Portrait PNG (from /cache/comfy/...png) into series/<slug>/refs/<charId>.png
+  router.post('/:slug/ref/:charId', async (req, res) => {
+    try {
+      const slug = slugifySeries(req.params.slug);
+      const charId = req.params.charId.replace(/[^a-z0-9_-]/gi, '').toLowerCase();
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+      if (!charId || !imageUrl) {
+        res.status(400).json({ error: 'charId and imageUrl are required' });
+        return;
+      }
+      const srcPath = join(ROOT, imageUrl.replace(/^\//, '').split('?')[0]);
+      if (!existsSync(srcPath)) {
+        res.status(404).json({ error: `Source image not found: ${imageUrl}` });
+        return;
+      }
+      const refsDir = join(SERIES_DIR, slug, 'refs');
+      await mkdir(refsDir, { recursive: true });
+      const destPath = join(refsDir, `${charId}.png`);
+      await copyFile(srcPath, destPath);
+      const refImageUrl = `/series/${slug}/refs/${charId}.png`;
+
+      const bible = await loadSeriesBible(slug);
+      if (bible) {
+        const hit = bible.cast.find((c) => c.id.toLowerCase() === charId);
+        if (hit) {
+          hit.refImageUrl = refImageUrl;
+          await saveSeriesBible(bible);
+        }
+      }
+      res.json({ refImageUrl });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

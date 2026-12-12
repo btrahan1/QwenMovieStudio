@@ -29,6 +29,8 @@ export interface CastMember {
   defaultOutfit?: string;
   /** Locked Flux seed across all chapters of the series. */
   seed?: number;
+  /** Optional saved Reference Portrait PNG URL (e.g. /series/<slug>/refs/<charId>.png) for Flux Redux locking. */
+  refImageUrl?: string;
   /** True for off-screen narrators (renders action/scene visualPrompt instead of talking head). */
   isNarrator?: boolean;
 }
