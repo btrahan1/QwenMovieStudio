@@ -10,6 +10,7 @@
     "start": "npm run build && tsx server/index.ts"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@pixiv/three-vrm": "^3.4.0",
     "@pixiv/three-vrm-animation": "^3.6.1",
     "express": "^4.21.2",

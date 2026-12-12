@@ -6,9 +6,9 @@
  * 16:9 Widescreen 720p Fast YouTube, Animated Episode ~90s, Locked Series Cast Bible),
  * and hit GO to adapt, voice, and render every chapter sequentially!
  */
-import { buildTimeline, prefetchScreenplayTts, type Screenplay } from './timeline';
 import { RENDER_FORMATS } from './render-client';
-import { renderWithComfyUI, type ComfyStyleMode } from './comfy-render';
+import { type ComfyStyleMode } from './comfy-render';
+import { cancelStudioJob, pollStudioJob } from './job-poller';
 
 interface DropChapter {
   id: string;
@@ -73,7 +73,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
 
   let chapters: DropChapter[] = [];
   let running = false;
-  let cancelRequested = false;
+  let activeJobId: string | null = null;
 
   /** Auto-uncheck chapters that already have a rendered MP4 on disk, and auto-check remaining ones! */
   async function syncRenderedStatus(): Promise<void> {
@@ -285,20 +285,19 @@ export function initBookDrop(hooks: BookDropHooks): void {
   });
 
   stopBtn.addEventListener('click', () => {
-    cancelRequested = true;
     stopBtn.disabled = true;
     stopBtn.textContent = 'Stopping…';
-    void fetch('/api/comfy/interrupt', { method: 'POST' }).catch(() => undefined);
+    if (activeJobId) void cancelStudioJob(activeJobId);
   });
 
-  // 🚀 GO — Process every checked chapter sequentially!
+  // 🚀 GO — Submit entire batch to the server (/api/jobs/book-drop) so you can even close the browser!
   goBtn.addEventListener('click', async () => {
     const queue = chapters.filter((c) => c.selected);
     if (queue.length === 0 || running) return;
 
     errorEl.textContent = '';
     running = true;
-    cancelRequested = false;
+    activeJobId = null;
     stopBtn.hidden = false;
     stopBtn.disabled = false;
     stopBtn.textContent = 'Stop Batch';
@@ -306,14 +305,12 @@ export function initBookDrop(hooks: BookDropHooks): void {
     renderList();
 
     const seriesTitle = seriesInput.value.trim() || 'Book Drop Series';
-    const seriesSlug = slugify(seriesTitle);
     const mode = modeSelect.value === 'tiktok_hook' ? 'tiktok_hook' : 'episode';
     const engine = engineSelect.value as ComfyStyleMode;
     const format = RENDER_FORMATS.find((f) => f.id === formatSelect.value) ?? RENDER_FORMATS[0];
     const ctaUrl = ctaInput.value.trim() || 'Available on Kindle Unlimited';
     const captionsEnabled = captionsCheck.checked;
 
-    // Optional shared book cover for every chapter's CTA end-card
     let coverDataUrl = '';
     const coverFile = coverInput.files?.[0];
     if (coverFile) {
@@ -325,177 +322,63 @@ export function initBookDrop(hooks: BookDropHooks): void {
       });
     }
 
-    let completed = 0;
     try {
-      for (let i = 0; i < queue.length; i++) {
-        const ch = queue[i];
-        if (cancelRequested) {
-          ch.status = 'cancelled';
-          ch.statusText = 'Cancelled';
-          renderList();
-          continue;
-        }
+      // Read browser-picked File contents upfront (disk filePath chapters are read by the server)
+      const payloadChapters = await Promise.all(queue.map(async (ch) => ({
+        id: ch.id,
+        chapterNumber: ch.chapterNumber,
+        title: ch.title,
+        projectName: ch.projectName,
+        filePath: ch.filePath,
+        text: ch.fileObj ? await ch.fileObj.text() : undefined,
+      })));
 
-        const basePct = (i / queue.length) * 100;
-        const slicePct = 100 / queue.length;
-        const setChapterStatus = (txt: string, subPct: number) => {
-          ch.statusText = txt;
-          progressBar.style.width = `${Math.min(100, Math.round(basePct + (subPct / 100) * slicePct))}%`;
-          summaryEl.textContent = `Chapter ${i + 1} / ${queue.length} (${ch.name}): ${txt}`;
-          hooks.onStatus(`Book Drop [${i + 1}/${queue.length}] ${ch.name}: ${txt}`);
-          renderList();
-        };
-
-        ch.status = 'running';
-        try {
-          const numPrefix = String(ch.chapterNumber).padStart(2, '0');
-          const defaultProjName = ch.projectName || slugify(`${seriesSlug}-ch${numPrefix}-${ch.title}`);
-          let sp: Screenplay | null = null;
-          let projName = defaultProjName;
-
-          // Optional: Keep Existing Script (Re-render Video Only) — skip Qwen and reuse saved screenplay.json!
-          if (reuseScriptCheck?.checked) {
-            setChapterStatus('1/3 Loading saved script (keeping story & dialogue)…', 8);
-            const existingRes = await fetch(`/api/projects/${encodeURIComponent(defaultProjName)}`);
-            if (existingRes.ok) {
-              const existingData = (await existingRes.json()) as Screenplay & { screenplay?: Screenplay };
-              const loaded = existingData.screenplay ?? (Array.isArray(existingData.scenes) ? existingData : null);
-              if (loaded) {
-                sp = loaded;
-                // Keep seriesSlug linked so Flux Redux Reference Portraits are reused
-                if (!sp.seriesSlug && seriesSlug) sp.seriesSlug = seriesSlug;
-              }
-            }
-          }
-
-          if (!sp) {
-            // 1. Read chapter markdown text
-            setChapterStatus('Reading chapter…', 2);
-            let excerpt = '';
-            if (ch.fileObj) {
-              excerpt = await ch.fileObj.text();
-            } else if (ch.filePath) {
-              const rRes = await fetch('/api/book-drop/read', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ filePath: ch.filePath }),
-              });
-              const rData = (await rRes.json()) as { text?: string; error?: string };
-              if (!rRes.ok || !rData.text) throw new Error(rData.error ?? 'Failed to read chapter');
-              excerpt = rData.text;
-            }
-            // Trim safely to 14,500 chars if a chapter is huge
-            if (excerpt.length > 14500) excerpt = excerpt.slice(0, 14500);
-
-            // 2. Adapt chapter into screenplay via local Qwen (using locked Series Cast Bible!)
-            setChapterStatus('1/3 Adapting script via Qwen (locked Series Bible)…', 10);
-            const llmRes = await fetch('/api/llm/book-to-skit', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                excerpt,
-                bookTitle: `${seriesTitle} — ${ch.title}`,
-                seriesSlug,
-                mode,
-                ctaUrl,
-                coverDataUrl,
-                litrpg: Boolean(litrpgCheck?.checked),
-              }),
-            });
-            const llmData = (await llmRes.json()) as {
-              screenplay?: Screenplay;
-              suggestedProjectName?: string;
-              error?: string;
-            };
-            if (!llmRes.ok || !llmData.screenplay) {
-              throw new Error(llmData.error ?? `Script generation failed (HTTP ${llmRes.status})`);
-            }
-            if (cancelRequested) {
-              ch.status = 'cancelled';
-              ch.statusText = 'Cancelled';
-              renderList();
-              break;
-            }
-
-            sp = llmData.screenplay;
-            projName = slugify(`${seriesSlug}-ch${numPrefix}-${ch.title}`);
-            ch.projectName = projName;
-
-            // Save screenplay to projects/<projName>/screenplay.json
-            const saveRes = await fetch(`/api/projects/${encodeURIComponent(projName)}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(sp),
-            });
-            if (!saveRes.ok) throw new Error(`Failed to save project "${projName}"`);
-          } else {
-            ch.projectName = projName;
-          }
-
-          // 3. Synthesize Kokoro TTS voices & build timeline
-          setChapterStatus('2/3 Synthesizing Kokoro voices…', 25);
-          const ttsMap = await prefetchScreenplayTts(sp, (p) => {
-            const pct = 25 + Math.round((p.done / Math.max(1, p.total)) * 15);
-            setChapterStatus(`2/3 Voices ${p.done}/${p.total}…`, pct);
-          });
-          if (cancelRequested) {
-            ch.status = 'cancelled';
-            ch.statusText = 'Cancelled';
-            renderList();
-            break;
-          }
-
-          const timeline = buildTimeline(sp, ttsMap);
-          const audioClips: Array<{ wavPath: string; startSec: number }> = [];
-          for (const beat of timeline.beats) {
-            if (beat.type === 'line' && beat.tts) {
-              audioClips.push({ wavPath: beat.tts.wavUrl.replace(/^\//, ''), startSec: beat.start });
-            } else if (beat.type === 'sfx' && beat.name) {
-              audioClips.push({ wavPath: `cache/sfx/${beat.name}.wav`, startSec: beat.start });
-            }
-          }
-
-          // 4. Render ComfyUI WebToon/Photo MP4 headlessly
-          setChapterStatus('3/3 Rendering ComfyUI MP4…', 42);
-          const result = await renderWithComfyUI({
-            mode: engine,
-            screenplay: sp,
-            timeline,
-            projectName: projName,
-            format,
-            captionsEnabled,
-            audioClips,
-            suppressModals: true,
-            shouldCancel: () => cancelRequested,
-            onProgress: (msg, pct) => {
-              setChapterStatus(`3/3 ${msg}`, 42 + Math.round((pct / 100) * 56));
-            },
-          });
-
-          if (!result) {
-            ch.status = 'cancelled';
-            ch.statusText = 'Cancelled';
-          } else {
-            ch.status = 'done';
-            ch.mp4Url = result.mp4Url;
-            ch.statusText = `✅ Done (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB)`;
-            completed++;
-          }
-          renderList();
-        } catch (err) {
-          ch.status = 'error';
-          ch.statusText = `❌ ${err instanceof Error ? err.message : String(err)}`;
-          renderList();
-        }
+      const startRes = await fetch('/api/jobs/book-drop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesTitle,
+          mode,
+          engine,
+          format,
+          captionsEnabled,
+          litrpg: Boolean(litrpgCheck?.checked),
+          reuseScript: Boolean(reuseScriptCheck?.checked),
+          ctaUrl,
+          coverDataUrl,
+          chapters: payloadChapters,
+        }),
+      });
+      const startData = (await startRes.json()) as { jobId?: string; error?: string };
+      if (!startRes.ok || !startData.jobId) {
+        throw new Error(startData.error ?? `Failed to start batch job (HTTP ${startRes.status})`);
       }
+      activeJobId = startData.jobId;
+      const byId = new Map(queue.map((c) => [c.id, c]));
 
-      progressBar.style.width = cancelRequested ? progressBar.style.width : '100%';
-      summaryEl.textContent = cancelRequested
-        ? `Batch stopped — ${completed} / ${queue.length} chapters rendered.`
-        : `🎉 Book Drop complete! ${completed} / ${queue.length} chapters rendered to MP4!`;
+      const finalJob = await pollStudioJob(activeJobId, (job) => {
+        progressBar.style.width = `${job.pct}%`;
+        summaryEl.textContent = job.statusText;
+        hooks.onStatus(`Book Drop: ${job.statusText}`);
+        for (const r of job.chapters) {
+          const ch = byId.get(r.id);
+          if (!ch) continue;
+          ch.status = r.state;
+          ch.statusText = r.statusText;
+          if (r.mp4Url) ch.mp4Url = r.mp4Url;
+          if (r.projectName) ch.projectName = r.projectName;
+        }
+        renderList();
+      }, 800);
+
+      progressBar.style.width = `${finalJob.pct}%`;
+      summaryEl.textContent = finalJob.statusText;
       await hooks.onProjectsUpdated();
+    } catch (err) {
+      errorEl.textContent = err instanceof Error ? err.message : String(err);
     } finally {
       running = false;
+      activeJobId = null;
       stopBtn.hidden = true;
       closeBtn.disabled = false;
       renderList();
