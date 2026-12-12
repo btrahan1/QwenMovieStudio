@@ -202,7 +202,9 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
   if (!st.checkpoints.length) {
     throw new Error(`ComfyUI is online, but no checkpoints were found in models/checkpoints/ yet (download may still be finishing).`);
   }
-  const reduxReady = Boolean(st.reduxReady);
+  // Flux.1 Redux is an image-variation adapter (not a face-only ID lock) and flattens pose,
+  // expression, and backgrounds on 4-step Flux-schnell. Disabled by default for expressive scenes.
+  const reduxReady = false;
 
   // Modal UI (skipped in headless Book Drop batch mode)
   const root = document.createElement('div');
