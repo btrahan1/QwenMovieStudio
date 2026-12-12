@@ -59,6 +59,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
   const ctaInput = document.getElementById('drop-cta') as HTMLInputElement;
   const coverInput = document.getElementById('drop-cover-file') as HTMLInputElement;
   const captionsCheck = document.getElementById('drop-captions') as HTMLInputElement;
+  const litrpgCheck = document.getElementById('drop-litrpg') as HTMLInputElement | null;
   const reuseScriptCheck = document.getElementById('drop-reuse-script') as HTMLInputElement | null;
   const listEl = document.getElementById('drop-chapter-list') as HTMLDivElement;
   const summaryEl = document.getElementById('drop-summary') as HTMLDivElement;
@@ -398,6 +399,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
                 mode,
                 ctaUrl,
                 coverDataUrl,
+                litrpg: Boolean(litrpgCheck?.checked),
               }),
             });
             const llmData = (await llmRes.json()) as {

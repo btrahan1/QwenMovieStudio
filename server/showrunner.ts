@@ -271,7 +271,7 @@ export function createShowrunnerRouter(): Router {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        { json: false, maxTokens: Math.min(8192, Math.max(2048, wordsPerChapter * 2)), temperature: 0.85 }
+        { json: false, maxTokens: Math.min(8192, Math.max(4096, wordsPerChapter * 3 + 1024)), temperature: 0.85 }
       )).trim();
 
       const manuscriptDir = join(bookDir, 'manuscript');

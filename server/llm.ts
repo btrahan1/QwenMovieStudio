@@ -620,6 +620,7 @@ export function createLlmRouter(): Router {
       ? body.ctaUrl.trim()
       : 'Available on Kindle Unlimited';
     const coverDataUrl = typeof body.coverDataUrl === 'string' ? body.coverDataUrl : '';
+    const litrpg = body.litrpg === true;
 
     if (!excerpt) {
       res.status(400).json({ error: 'Please paste a book excerpt or chapter scene first.' });
@@ -658,7 +659,9 @@ export function createLlmRouter(): Router {
     const targetLines = isHook ? '6 to 9 punchy lines (30-55 seconds total)' : '10 to 16 dramatic lines (60-120 seconds total)';
 
     const systemPrompt = [
-      'You are an expert BookTok trailer director & LitRPG/fantasy animation adapter.',
+      litrpg
+        ? 'You are an expert BookTok trailer director & LitRPG/fantasy animation adapter.'
+        : 'You are an expert cinematic screenwriter & animated series adapter.',
       'You convert a prose book excerpt into a QwenMovieStudio screenplay JSON.',
       'You output ONLY a single valid JSON object. No markdown, no code fences, no commentary.',
       '',
@@ -707,8 +710,10 @@ export function createLlmRouter(): Router {
       '          "who": "hero",',
       '          "emotion": "surprised",',
       '          "camera": "close_up",',
-      '          "text": "Spoken dialogue line from the book!",',
-      '          "systemBox": { "title": "SYSTEM NOTIFICATION", "body": "[LEVEL UP! +5 SNARK]" }',
+      litrpg
+        ? '          "text": "Spoken dialogue line from the book!",'
+        : '          "text": "Spoken dialogue line from the book!"',
+      ...(litrpg ? ['          "systemBox": { "title": "SYSTEM NOTIFICATION", "body": "[LEVEL UP! +5 SNARK]" }'] : []),
       '        },',
       '        { "type": "sfx", "name": "ding" },',
       '        {',
@@ -729,10 +734,12 @@ export function createLlmRouter(): Router {
       `- Valid character fallback IDs (for 3D preview): ${manifestIds.slice(0, 8).join(', ')}.`,
       `- Valid Kokoro voices: ${voiceHint}. Give EVERY cast member a distinct voice! Use bm_george or am_adam for "narrator".`,
       '- EVERY speaking character in cast MUST separate permanent "identity" (age, face, exact hair color & hairstyle, build) from "defaultOutfit" (clothes/armor).',
-      '- For "narrator" lines (and action/establishing moments), ALWAYS include a rich "visualPrompt" describing the exact fantasy/LitRPG action or monster on screen (no text in image), AND if a cast member appears in that action shot, include "featuredWho": "their_cast_id" so ComfyUI locks their exact face/hair!',
+      '- For "narrator" lines (and action/establishing moments), ALWAYS include a rich "visualPrompt" describing the exact scene, character action, or setting happening on screen (no text in image), AND if a cast member appears in that action shot, include "featuredWho": "their_cast_id" so ComfyUI locks their exact face/hair!',
       lockedCastPrompt,
       '- For character dialogue lines, omit "visualPrompt" (so the studio automatically frames that character using their locked "appearance" for Talking Sonic lip-sync!).',
-      '- LitRPG System Popups: whenever the excerpt has a level-up, stat gain, skill unlock, quest, damage number, or funny system message (at least 1-2 times if it fits!), attach "systemBox": { "title": "SYSTEM ALERT", "body": "..." } to that beat and put a { "type": "sfx", "name": "ding" } or "alert" right before it!',
+      litrpg
+        ? '- LitRPG System Popups: whenever the excerpt has a level-up, stat gain, skill unlock, quest, damage number, or funny system message (at least 1-2 times if it fits!), attach "systemBox": { "title": "SYSTEM ALERT", "body": "..." } to that beat and put a { "type": "sfx", "name": "ding" } or "alert" right before it!'
+        : '- STAY FAITHFUL TO THE STORY: DO NOT include systemBox popups, game stats, level-ups, or invented superpowers. Adapt the actual events, genre, quiet emotional beats, and dialogue from the excerpt faithfully, and NEVER break the fourth wall (no "Chapter two ends here").',
       `- Valid SFX names: ${VALID_SFX.join(', ')}. Use 2-4 well-placed SFX.`,
       `- Valid emotions: ${VALID_EMOTIONS.join(', ')}.`,
       isHook
@@ -795,6 +802,17 @@ export function createLlmRouter(): Router {
       if (!normalized) {
         res.status(502).json({ error: 'Could not adapt excerpt into a valid screenplay.' });
         return;
+      }
+
+      // If LitRPG mode is OFF, strip any stray systemBox popups the LLM may have emitted.
+      if (!litrpg && Array.isArray(normalized.scenes)) {
+        for (const sc of normalized.scenes as Array<Record<string, unknown>>) {
+          if (Array.isArray(sc.beats)) {
+            for (const bt of sc.beats as Array<Record<string, unknown>>) {
+              if ('systemBox' in bt) delete bt.systemBox;
+            }
+          }
+        }
       }
 
       const titleStr = String((normalized as { title?: string }).title || bookTitle || 'book-skit');

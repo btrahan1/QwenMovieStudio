@@ -455,7 +455,10 @@
       <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px; flex-wrap:wrap;">
         <div style="display:flex; flex-direction:column; gap:4px;">
           <label class="toggle" style="color:var(--text);">
-            <input type="checkbox" id="drop-captions" checked /> Burn Kinetic Captions + LitRPG System Boxes
+            <input type="checkbox" id="drop-captions" checked /> Burn Kinetic Captions
+          </label>
+          <label class="toggle" style="color:var(--text);" title="Add glowing blue LitRPG [SYSTEM] popups, stats, and level-up alerts (leave unchecked for non-LitRPG stories)">
+            <input type="checkbox" id="drop-litrpg" /> &#127918; LitRPG Mode (System Popups &amp; Stats)
           </label>
           <label class="toggle" style="color:var(--text);" title="Skip Qwen script rewriting and reuse each chapter's saved screenplay.json + cached voices — re-renders video only!">
             <input type="checkbox" id="drop-reuse-script" /> &#128260; Keep Existing Script (Re-render Video Only)
@@ -526,6 +529,10 @@
           </select>
         </div>
       </div>
+
+      <label class="toggle" style="color:var(--text); margin-top:2px;" title="Add glowing blue LitRPG [SYSTEM] popups, stats, and level-up alerts (leave unchecked for non-LitRPG stories)">
+        <input type="checkbox" id="sr-litrpg" /> &#127918; LitRPG Mode (System Popups &amp; Stats)
+      </label>
 
       <button id="sr-pitch-btn" class="primary" style="background:linear-gradient(135deg, var(--accent), var(--accent-2)); border:none; font-weight:700;">
         &#10024; 1. Pitch Cast &amp; Outline

@@ -77,6 +77,7 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
   const wordsInput = document.getElementById('sr-words') as HTMLInputElement;
   const engineSelect = document.getElementById('sr-engine') as HTMLSelectElement;
   const formatSelect = document.getElementById('sr-format') as HTMLSelectElement;
+  const litrpgCheck = document.getElementById('sr-litrpg') as HTMLInputElement | null;
   const pitchBtn = document.getElementById('sr-pitch-btn') as HTMLButtonElement;
   const pitchArea = document.getElementById('sr-pitch-preview') as HTMLDivElement;
   const pitchTitleEl = document.getElementById('sr-pitch-title') as HTMLInputElement;
@@ -282,6 +283,7 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
               seriesSlug: pitch.slug,
               mode: 'episode',
               ctaUrl: `Original Series on BartFlix`,
+              litrpg: Boolean(litrpgCheck?.checked),
             }),
           });
           const llmData = (await llmRes.json()) as { screenplay?: Screenplay; error?: string };
