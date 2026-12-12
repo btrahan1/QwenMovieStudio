@@ -31,6 +31,38 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const PROJECTS_DIR = join(ROOT, 'projects');
 const COMFY_URL = process.env.COMFY_URL ?? 'http://127.0.0.1:8188';
+const LLM_URL = (process.env.LLM_URL ?? 'http://127.0.0.1:8081').replace(/\/+$/, '');
+const LLM_MODEL = process.env.LLM_MODEL ?? 'qwen4-35b-a3b';
+const LLM_API_KEY = process.env.LLM_API_KEY ?? '';
+
+/** Fast (~0.5s) 2-sentence chapter summary so Book Drop carries "Previously on..." continuity forward. */
+async function summarizeChapterQuick(chNum: number, title: string, text: string): Promise<string> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (LLM_API_KEY) headers.Authorization = `Bearer ${LLM_API_KEY}`;
+    const res = await fetch(`${LLM_URL}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({
+        model: LLM_MODEL,
+        temperature: 0.2,
+        max_tokens: 140,
+        chat_template_kwargs: { enable_thinking: false },
+        messages: [
+          { role: 'system', content: 'Summarize what happened in this chapter in 2 crisp, concrete sentences for episode continuity. Plain text only.' },
+          { role: 'user', content: text.slice(0, 6000) },
+        ],
+      }),
+    });
+    if (!res.ok) return '';
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const summary = data.choices?.[0]?.message?.content?.trim() ?? '';
+    return summary ? `Ch ${chNum} (${title}): ${summary}` : '';
+  } catch {
+    return '';
+  }
+}
 
 export type JobKind = 'episode' | 'book_drop' | 'showrunner';
 export type JobState = 'running' | 'done' | 'error' | 'cancelled';
@@ -299,6 +331,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
 
     void (async () => {
       const baseUrl = `http://127.0.0.1:${getServerPort()}`;
+      const recaps: string[] = [];
       let completed = 0;
       for (let i = 0; i < rawChapters.length; i++) {
         const input = rawChapters[i];
@@ -340,6 +373,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
             if (excerpt.length > 14500) excerpt = excerpt.slice(0, 14500);
 
             setProgress('1/2 Adapting script via Qwen…', 10);
+            const priorRecap = recaps.slice(-4).join('\n');
             const llmRes = await fetch(`${baseUrl}/api/llm/book-to-skit`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -351,6 +385,12 @@ export function createJobsRouter(getServerPort: () => number): Router {
                 ctaUrl,
                 coverDataUrl,
                 litrpg,
+                storyContext: {
+                  chapterNumber: row.chapterNumber,
+                  totalChapters: rawChapters.length,
+                  chapterTitle: row.title,
+                  previously: priorRecap,
+                },
               }),
             });
             const llmData = (await llmRes.json()) as { screenplay?: ServerScreenplay; error?: string };
@@ -360,6 +400,8 @@ export function createJobsRouter(getServerPort: () => number): Router {
             sp = llmData.screenplay;
             projName = slugify(`${seriesSlug}-ch${numPrefix}-${row.title}`);
             await saveScreenplayToDisk(projName, sp);
+            const recap = await summarizeChapterQuick(row.chapterNumber, row.title, excerpt);
+            if (recap) recaps.push(recap);
           }
 
           row.projectName = projName;

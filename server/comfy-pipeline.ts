@@ -36,6 +36,10 @@ const TTS_CACHE_DIR = join(ROOT, 'cache', 'tts');
 const COMFY_CACHE_DIR = join(ROOT, 'cache', 'comfy');
 const RENDER_TMP = join(ROOT, 'cache', 'render');
 const COMFY_URL = process.env.COMFY_URL ?? 'http://127.0.0.1:8188';
+const LLM_URL = (process.env.LLM_URL ?? 'http://127.0.0.1:8081').replace(/\/+$/, '');
+const LLM_MODEL = process.env.LLM_MODEL ?? 'qwen4-35b-a3b';
+const LLM_API_KEY = process.env.LLM_API_KEY ?? '';
+const VISION_QC_ENABLED = process.env.VISION_QC !== '0';
 
 export type ServerComfyMode =
   | 'comfy_photo'
@@ -317,6 +321,59 @@ async function fetchComfyCheckpoints(): Promise<string[]> {
   }
 }
 
+/**
+ * Fast (~0.8s) local Qwen Vision QC check on a newly generated Flux frame.
+ * Catches severe AI anatomy defects (double heads, floating headless clothes,
+ * missing/mangled limbs, severely melted faces). Fails open if vision is unavailable.
+ */
+async function inspectFrameVisionQc(pngBuffer: Buffer): Promise<{ ok: boolean; reason?: string }> {
+  if (!VISION_QC_ENABLED) return { ok: true };
+  try {
+    const src = await loadImage(pngBuffer);
+    const targetW = 512;
+    const targetH = Math.max(256, Math.round(targetW * (src.height / Math.max(1, src.width))));
+    const cv = createCanvas(targetW, targetH);
+    cv.getContext('2d').drawImage(src, 0, 0, targetW, targetH);
+    const jpg = await cv.encode('jpeg', 78);
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (LLM_API_KEY) headers.Authorization = `Bearer ${LLM_API_KEY}`;
+
+    const res = await fetch(`${LLM_URL}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({
+        model: LLM_MODEL,
+        temperature: 0.0,
+        max_tokens: 80,
+        chat_template_kwargs: { enable_thinking: false },
+        response_format: { type: 'json_object' },
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Inspect this illustration ONLY for severe AI defects: double/extra heads, floating headless torso/clothes, missing/mangled limbs, or severely melted face. Ignore artistic style. Reply ONLY JSON: {"ok":true} or {"ok":false,"reason":"short reason"}.',
+            },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpg.toString('base64')}` } },
+          ],
+        }],
+      }),
+    });
+    if (!res.ok) return { ok: true };
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const raw = data.choices?.[0]?.message?.content?.trim() ?? '';
+    const parsed = JSON.parse(raw) as { ok?: boolean; reason?: string };
+    if (parsed.ok === false) {
+      return { ok: false, reason: parsed.reason || 'anatomy defect' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
+
 async function generateComfyFrameLocal(opts: {
   ckpt: string;
   prompt: string;
@@ -343,75 +400,93 @@ async function generateComfyFrameLocal(opts: {
     return { filePath: outPath, imageUrl };
   }
 
-  const workflow = {
-    '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: opts.ckpt } },
-    '2': { class_type: 'CLIPTextEncode', inputs: { text: opts.prompt, clip: ['1', 1] } },
-    '3': {
-      class_type: 'CLIPTextEncode',
-      inputs: {
-        text: isFlux ? '' : 'blurry, distorted face, extra fingers, watermark, text, low quality',
-        clip: ['1', 1],
-      },
-    },
-    '4': { class_type: 'EmptyLatentImage', inputs: { width: w, height: h, batch_size: 1 } },
-    '5': {
-      class_type: 'KSampler',
-      inputs: {
-        seed: opts.seed,
-        steps,
-        cfg,
-        sampler_name: 'euler',
-        scheduler: isFlux ? 'simple' : 'normal',
-        denoise: 1.0,
-        model: ['1', 0],
-        positive: ['2', 0],
-        negative: ['3', 0],
-        latent_image: ['4', 0],
-      },
-    },
-    '6': { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
-    '7': { class_type: 'SaveImage', inputs: { filename_prefix: 'qwen_movie_studio', images: ['6', 0] } },
-  };
+  const maxAttempts = 3; // 1 initial + up to 2 automatic Vision QC rerolls
+  let finalBuf: Buffer | null = null;
 
-  const qRes = await fetch(`${COMFY_URL}/prompt`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: workflow }),
-  });
-  if (!qRes.ok) {
-    throw new Error(`ComfyUI rejected prompt: ${(await qRes.text()).slice(0, 240)}`);
-  }
-  const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const attemptSeed = opts.seed + attempt * 7919;
+    const workflow = {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: opts.ckpt } },
+      '2': { class_type: 'CLIPTextEncode', inputs: { text: opts.prompt, clip: ['1', 1] } },
+      '3': {
+        class_type: 'CLIPTextEncode',
+        inputs: {
+          text: isFlux ? '' : 'blurry, distorted face, extra fingers, watermark, text, low quality',
+          clip: ['1', 1],
+        },
+      },
+      '4': { class_type: 'EmptyLatentImage', inputs: { width: w, height: h, batch_size: 1 } },
+      '5': {
+        class_type: 'KSampler',
+        inputs: {
+          seed: attemptSeed,
+          steps,
+          cfg,
+          sampler_name: 'euler',
+          scheduler: isFlux ? 'simple' : 'normal',
+          denoise: 1.0,
+          model: ['1', 0],
+          positive: ['2', 0],
+          negative: ['3', 0],
+          latent_image: ['4', 0],
+        },
+      },
+      '6': { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
+      '7': { class_type: 'SaveImage', inputs: { filename_prefix: 'qwen_movie_studio', images: ['6', 0] } },
+    };
 
-  let imgMeta: { filename: string; subfolder: string; type: string } | null = null;
-  const deadline = Date.now() + 240_000;
-  while (Date.now() < deadline) {
-    if (opts.shouldCancel?.()) {
-      void fetch(`${COMFY_URL}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => undefined);
-      throw new Error('Cancelled');
+    const qRes = await fetch(`${COMFY_URL}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: workflow }),
+    });
+    if (!qRes.ok) {
+      throw new Error(`ComfyUI rejected prompt: ${(await qRes.text()).slice(0, 240)}`);
     }
-    await new Promise((r) => setTimeout(r, 800));
-    const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
-    if (!hRes.ok) continue;
-    const hist = (await hRes.json()) as Record<string, {
-      outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
-    }>;
-    const entry = hist[promptId];
-    if (!entry?.outputs) continue;
-    for (const nodeOut of Object.values(entry.outputs)) {
-      if (nodeOut.images && nodeOut.images.length > 0) {
-        imgMeta = nodeOut.images[0];
-        break;
+    const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
+
+    let imgMeta: { filename: string; subfolder: string; type: string } | null = null;
+    const deadline = Date.now() + 240_000;
+    while (Date.now() < deadline) {
+      if (opts.shouldCancel?.()) {
+        void fetch(`${COMFY_URL}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => undefined);
+        throw new Error('Cancelled');
+      }
+      await new Promise((r) => setTimeout(r, 800));
+      const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
+      if (!hRes.ok) continue;
+      const hist = (await hRes.json()) as Record<string, {
+        outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
+      }>;
+      const entry = hist[promptId];
+      if (!entry?.outputs) continue;
+      for (const nodeOut of Object.values(entry.outputs)) {
+        if (nodeOut.images && nodeOut.images.length > 0) {
+          imgMeta = nodeOut.images[0];
+          break;
+        }
+      }
+      if (imgMeta) break;
+    }
+
+    if (!imgMeta) throw new Error('Timed out waiting for ComfyUI frame generation.');
+    const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(imgMeta.filename)}&subfolder=${encodeURIComponent(imgMeta.subfolder)}&type=${encodeURIComponent(imgMeta.type)}`;
+    const imgRes = await fetch(viewUrl);
+    if (!imgRes.ok) throw new Error(`Failed to fetch image from ComfyUI: HTTP ${imgRes.status}`);
+    const buf = Buffer.from(await imgRes.arrayBuffer());
+    finalBuf = buf;
+
+    if (attempt < maxAttempts - 1) {
+      const qc = await inspectFrameVisionQc(buf);
+      if (!qc.ok) {
+        console.log(`[vision-qc] rejected frame (attempt ${attempt + 1}/${maxAttempts}, seed=${attemptSeed}): ${qc.reason} — rerolling!`);
+        continue;
       }
     }
-    if (imgMeta) break;
+    break;
   }
 
-  if (!imgMeta) throw new Error('Timed out waiting for ComfyUI frame generation.');
-  const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(imgMeta.filename)}&subfolder=${encodeURIComponent(imgMeta.subfolder)}&type=${encodeURIComponent(imgMeta.type)}`;
-  const imgRes = await fetch(viewUrl);
-  if (!imgRes.ok) throw new Error(`Failed to fetch image from ComfyUI: HTTP ${imgRes.status}`);
-  await writeFile(outPath, Buffer.from(await imgRes.arrayBuffer()));
+  await writeFile(outPath, finalBuf!);
   return { filePath: outPath, imageUrl };
 }
 
@@ -592,13 +667,15 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       ? detectFeaturedMember(screenplay, b)
       : screenplay.cast.find((c) => c.id === b.who);
     const seriesKey = screenplay.seriesSlug || projectName;
-    const actorSeed = typeof targetMember?.seed === 'number'
+    const baseSeed = typeof targetMember?.seed === 'number'
       ? targetMember.seed
       : stableCharacterSeed(
           b.visualPrompt && !targetMember
             ? `${projectName}:scene:${b.index}`
             : `${seriesKey}:${targetMember?.id ?? b.who ?? 'scene'}`
         );
+    // Vary seed per shot so Flux produces fresh compositions & poses while locked identity keeps faces consistent
+    const actorSeed = baseSeed + b.index * 97;
     beatSeeds.set(b.index, actorSeed);
 
     const { filePath, imageUrl } = await generateComfyFrameLocal({
