@@ -132,7 +132,7 @@ function buildWorkflow(opts: {
     };
     workflow['11'] = {
       class_type: 'CLIPVisionEncode',
-      inputs: { clip_vision: ['9', 0], image: ['10', 0], crop: 'center' },
+      inputs: { clip_vision: ['9', 0], image: ['10', 0], crop: 'none' },
     };
     workflow['12'] = {
       class_type: 'StyleModelApply',
@@ -140,7 +140,7 @@ function buildWorkflow(opts: {
         conditioning: ['2', 0],
         style_model: ['8', 0],
         clip_vision_output: ['11', 0],
-        strength: opts.refStrength ?? 0.48,
+        strength: opts.refStrength ?? 0.22,
         strength_type: 'multiply',
       },
     };

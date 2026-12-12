@@ -290,8 +290,8 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
 
       const isPhoto = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
       const refStyle = isPhoto
-        ? 'photorealistic studio character portrait, 35mm lens, crisp focus, even soft lighting, clean neutral dark studio background'
-        : 'vibrant Korean WebToon manhwa character reference sheet portrait, clean sharp ink lineart, rich cel-shaded colors, clean neutral studio background';
+        ? 'photorealistic close-up character portrait, 35mm lens, crisp focus, warm soft lighting, softly blurred cinematic background'
+        : 'vibrant Korean WebToon manhwa character portrait, clean sharp ink lineart, rich cel-shaded colors, softly blurred warm painted background';
 
       let refIdx = 0;
       const missingIds = [...neededChars].filter((cid) => !refUrlByChar.has(cid.toLowerCase()));
@@ -302,14 +302,14 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
         refIdx++;
         report(`Locking Reference Portrait ${refIdx} / ${missingIds.length}: ${member.name}…`, Math.round((refIdx / Math.max(1, missingIds.length)) * 8));
         const charDesc = describeCastMember(screenplay, member.id);
-        const refPrompt = `${refStyle}, clear front-facing waist-up portrait of ${charDesc}, neutral confident expression, high detail, no text`;
+        const refPrompt = `${refStyle}, clear front-facing head-and-shoulders portrait of ${charDesc}, full head visible with headroom, neutral confident expression, high detail, no text`;
         const refSeed = typeof member.seed === 'number'
           ? member.seed
           : stableCharacterSeed(`${seriesSlugForRefs}:${member.id}`);
         const rfRes = await fetch('/api/comfy/frame', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: refPrompt, width: 768, height: 1024, seed: refSeed }),
+          body: JSON.stringify({ prompt: refPrompt, width: 768, height: 768, seed: refSeed }),
         });
         const rfData = (await rfRes.json()) as { imageUrl?: string };
         if (rfRes.ok && rfData.imageUrl) {
@@ -367,7 +367,7 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
           width: genW,
           height: genH,
           seed: actorSeed,
-          ...(refImageUrl ? { refImageUrl, refStrength: 0.48 } : {}),
+          ...(refImageUrl ? { refImageUrl, refStrength: 0.22 } : {}),
         }),
       });
       const fData = (await fRes.json()) as { imageUrl?: string; error?: string };
