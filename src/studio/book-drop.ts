@@ -61,6 +61,9 @@ export function initBookDrop(hooks: BookDropHooks): void {
   const captionsCheck = document.getElementById('drop-captions') as HTMLInputElement;
   const litrpgCheck = document.getElementById('drop-litrpg') as HTMLInputElement | null;
   const reuseScriptCheck = document.getElementById('drop-reuse-script') as HTMLInputElement | null;
+  const animDialogueCheck = document.getElementById('drop-anim-dialogue') as HTMLInputElement | null;
+  const animActionsCheck = document.getElementById('drop-anim-actions') as HTMLInputElement | null;
+  const liveActionPresetBtn = document.getElementById('drop-live-action-preset') as HTMLButtonElement | null;
   const listEl = document.getElementById('drop-chapter-list') as HTMLDivElement;
   const summaryEl = document.getElementById('drop-summary') as HTMLDivElement;
   const progressBar = document.getElementById('drop-progress-bar') as HTMLDivElement;
@@ -189,6 +192,15 @@ export function initBookDrop(hooks: BookDropHooks): void {
     if (running) return;
     chapters.forEach((c) => { c.selected = false; });
     renderList();
+  });
+
+  liveActionPresetBtn?.addEventListener('click', () => {
+    if (running) return;
+    engineSelect.value = 'comfy_photo';
+    if (reuseScriptCheck) reuseScriptCheck.checked = true;
+    if (animDialogueCheck) animDialogueCheck.checked = true;
+    if (animActionsCheck) animActionsCheck.checked = true;
+    summaryEl.textContent = '🎬 Live Action Upgrade preset active (Photorealistic + Keep Script + Lip-Sync + I2V). Check 1 or more episodes and click GO!';
   });
 
   // Scan local Windows folder via server endpoint
@@ -344,6 +356,8 @@ export function initBookDrop(hooks: BookDropHooks): void {
           captionsEnabled,
           litrpg: Boolean(litrpgCheck?.checked),
           reuseScript: Boolean(reuseScriptCheck?.checked),
+          animateDialogue: Boolean(animDialogueCheck?.checked),
+          animateActions: Boolean(animActionsCheck?.checked),
           ctaUrl,
           coverDataUrl,
           chapters: payloadChapters,

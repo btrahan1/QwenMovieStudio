@@ -134,7 +134,11 @@ export interface ServerRenderOptions {
   projectName: string;
   format: ServerRenderFormat;
   captionsEnabled: boolean;
-  /** Local server port for optional Sonic /api/comfy/talk pass. */
+  /** Animate speaking character dialogue shots with audio-driven lip-sync (Sonic). */
+  animateDialogue?: boolean;
+  /** Animate narrator & action visualPrompt shots with Image-to-Video (LTX-Video / SVD-XT). */
+  animateActions?: boolean;
+  /** Local server port for optional /api/comfy/talk and /api/comfy/animate passes. */
   serverPort?: number;
   onProgress?: (status: string, pct: number) => void;
   shouldCancel?: () => boolean;
@@ -692,17 +696,19 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
     if (!firstImage) firstImage = img;
   }
 
-  // Optional Pass 2: Sonic talking clips (if comfy_talk_* mode selected)
-  const isTalking = mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon';
-  const beatTalkClips = new Map<number, { frames: Image[]; fps: number }>();
-  if (isTalking && opts.serverPort) {
+  // Optional Pass 2: Hybrid Animation (Lip-Synced Dialogue + I2V Action Scenes!)
+  const doDialogueAnim = Boolean(opts.animateDialogue || mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon');
+  const doActionAnim = Boolean(opts.animateActions);
+  const beatVideoClips = new Map<number, { frames: Image[]; fps: number }>();
+
+  if (doDialogueAnim && opts.serverPort) {
     for (let i = 0; i < lineBeats.length; i++) {
       checkCancel();
       const b = lineBeats[i];
       const imgUrl = beatImageUrls.get(b.index);
       const speakerMember = screenplay.cast.find((c) => c.id === b.who);
       if (!imgUrl || !b.wavUrl || b.visualPrompt || speakerMember?.isNarrator || b.who === 'narrator') continue;
-      onProgress?.(`Animating talking face ${i + 1} / ${lineBeats.length} via Sonic…`, 64 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 10));
+      onProgress?.(`Animating dialogue ${i + 1} / ${lineBeats.length} (Lip-Sync)…`, 64 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 5));
       try {
         const tRes = await fetch(`http://127.0.0.1:${opts.serverPort}/api/comfy/talk`, {
           method: 'POST',
@@ -721,7 +727,46 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
           const loaded = await Promise.all(
             tData.frameUrls.map((u) => loadImage(join(ROOT, u.replace(/^\//, ''))))
           );
-          beatTalkClips.set(b.index, { frames: loaded, fps: tData.fps ?? 25 });
+          beatVideoClips.set(b.index, { frames: loaded, fps: tData.fps ?? 25 });
+        }
+      } catch {
+        // non-fatal: fall back to Ken Burns still
+      }
+    }
+  }
+
+  if (doActionAnim && opts.serverPort) {
+    const animW = format.height > format.width ? 448 : 768;
+    const animH = format.height > format.width ? 768 : 448;
+    for (let i = 0; i < lineBeats.length; i++) {
+      checkCancel();
+      const b = lineBeats[i];
+      if (beatVideoClips.has(b.index)) continue;
+      const imgUrl = beatImageUrls.get(b.index);
+      const durSec = Math.max(0.5, b.end - b.start);
+      // Animate action/establishing visualPrompt shots (or narrator shots >= 1.5s)
+      const isActionShot = Boolean(b.visualPrompt?.trim()) || b.who === 'narrator';
+      if (!imgUrl || !isActionShot || durSec < 1.5) continue;
+      onProgress?.(`Animating action scene ${i + 1} / ${lineBeats.length} (I2V)…`, 69 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 5));
+      try {
+        const aRes = await fetch(`http://127.0.0.1:${opts.serverPort}/api/comfy/animate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageUrl: imgUrl,
+            prompt: b.visualPrompt?.trim() || 'smooth cinematic motion, atmospheric movement',
+            durationSec: Math.min(4.5, durSec),
+            width: animW,
+            height: animH,
+            seed: beatSeeds.get(b.index) ?? 42,
+          }),
+        });
+        const aData = (await aRes.json()) as { frameUrls?: string[]; fps?: number };
+        if (aRes.ok && Array.isArray(aData.frameUrls) && aData.frameUrls.length > 0) {
+          const loaded = await Promise.all(
+            aData.frameUrls.map((u) => loadImage(join(ROOT, u.replace(/^\//, ''))))
+          );
+          beatVideoClips.set(b.index, { frames: loaded, fps: aData.fps ?? 8 });
         }
       } catch {
         // non-fatal: fall back to Ken Burns still
@@ -801,8 +846,8 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
 
       let drawImg = currentImg;
       let zoom = 1.0 + Math.max(0, Math.min(1, (t - currentBeatStart) / currentBeatDur)) * 0.06;
-      if (beat && beatTalkClips.has(beat.index)) {
-        const clip = beatTalkClips.get(beat.index)!;
+      if (beat && beatVideoClips.has(beat.index)) {
+        const clip = beatVideoClips.get(beat.index)!;
         const idx = Math.min(clip.frames.length - 1, Math.max(0, Math.floor((t - beat.start) * clip.fps)));
         drawImg = clip.frames[idx];
         zoom = 1.02;
@@ -866,7 +911,11 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
   onProgress?.('Muxing voices + SFX…', 96);
   const outDir = join(PROJECTS_DIR, projectName, 'out');
   await mkdir(outDir, { recursive: true });
-  const suffix = mode === 'comfy_photo' || mode === 'comfy_talk_photo' ? 'photo' : 'webtoon';
+  const isPhotoOut = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
+  const isAnimOut = doDialogueAnim || doActionAnim;
+  const suffix = isPhotoOut
+    ? (isAnimOut ? 'live-action' : 'photo')
+    : (isAnimOut ? 'webtoon-animated' : 'webtoon');
   const outPath = join(outDir, `${safeTitle(`${screenplay.title}-${suffix}`)}.mp4`);
 
   const muxArgs: string[] = ['-hide_banner', '-loglevel', 'error', '-y', '-i', videoPath];

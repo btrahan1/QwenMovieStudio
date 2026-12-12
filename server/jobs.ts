@@ -216,6 +216,8 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const mode = resolveMode(body.mode);
     const format = resolveFormat(body.format);
     const captionsEnabled = body.captionsEnabled !== false;
+    const animateDialogue = body.animateDialogue === true;
+    const animateActions = body.animateActions === true;
     let sp = (body.screenplay && typeof body.screenplay === 'object')
       ? (body.screenplay as ServerScreenplay)
       : null;
@@ -253,6 +255,8 @@ export function createJobsRouter(getServerPort: () => number): Router {
           projectName,
           format,
           captionsEnabled,
+          animateDialogue,
+          animateActions,
           serverPort: getServerPort(),
           shouldCancel: () => job.cancelled,
           onProgress: (status, pct) => {
@@ -313,6 +317,8 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const captionsEnabled = body.captionsEnabled !== false;
     const litrpg = body.litrpg === true;
     const reuseScript = body.reuseScript === true;
+    const animateDialogue = body.animateDialogue === true;
+    const animateActions = body.animateActions === true;
     const ctaUrl = typeof body.ctaUrl === 'string' && body.ctaUrl.trim() ? body.ctaUrl.trim() : 'Available on Kindle Unlimited';
     const coverDataUrl = typeof body.coverDataUrl === 'string' ? body.coverDataUrl : '';
 
@@ -413,6 +419,8 @@ export function createJobsRouter(getServerPort: () => number): Router {
             projectName: projName,
             format,
             captionsEnabled,
+            animateDialogue,
+            animateActions,
             serverPort: getServerPort(),
             shouldCancel: () => job.cancelled,
             onProgress: (msg, pct) => {

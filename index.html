@@ -463,8 +463,15 @@
           <label class="toggle" style="color:var(--text);" title="Skip Qwen script rewriting and reuse each chapter's saved screenplay.json + cached voices — re-renders video only!">
             <input type="checkbox" id="drop-reuse-script" /> &#128260; Keep Existing Script (Re-render Video Only)
           </label>
+          <label class="toggle" style="color:var(--text);" title="Animate speaking character close-ups with audio-driven lip-sync (Sonic)">
+            <input type="checkbox" id="drop-anim-dialogue" /> &#128483;&#65039; Animate Dialogue (Lip-Sync)
+          </label>
+          <label class="toggle" style="color:var(--text);" title="Animate narrator & action scenes with Image-to-Video (LTX-Video if installed, else SVD-XT 1.1)">
+            <input type="checkbox" id="drop-anim-actions" /> &#127916; Animate Action Scenes (I2V)
+          </label>
         </div>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="drop-live-action-preset" style="font-size:11px; padding:4px 8px; background:linear-gradient(135deg,#0ea5e9,#6366f1); border:none; color:#fff; font-weight:600;" title="1-click Stage 2 preset: Photorealistic + Keep Existing Script + Lip-Sync + I2V Action Scenes">&#127916; Upgrade to Live Action</button>
           <button id="drop-select-all" style="font-size:11px; padding:4px 8px;">Select All</button>
           <button id="drop-select-none" style="font-size:11px; padding:4px 8px;">Deselect All</button>
         </div>

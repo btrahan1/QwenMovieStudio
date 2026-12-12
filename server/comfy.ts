@@ -33,6 +33,19 @@ async function fetchComfyCheckpoints(): Promise<string[]> {
   }
 }
 
+async function fetchTextEncoders(): Promise<string[]> {
+  try {
+    const res = await fetch(`${COMFY_URL}/object_info/CLIPLoader`, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      CLIPLoader?: { input?: { required?: { clip_name?: [string[]] } } };
+    };
+    return data?.CLIPLoader?.input?.required?.clip_name?.[0] ?? [];
+  } catch {
+    return [];
+  }
+}
+
 async function fetchReduxModels(): Promise<{ styleModel: string | null; clipVision: string | null }> {
   try {
     const [smRes, cvRes] = await Promise.all([
@@ -168,7 +181,9 @@ export function createComfyRouter(): Router {
       res.json({ online: false, url: COMFY_URL, checkpoints: [] });
       return;
     }
-    const redux = await fetchReduxModels();
+    const [redux, textEncoders] = await Promise.all([fetchReduxModels(), fetchTextEncoders()]);
+    const hasLtx = checkpoints.some((c) => /ltx/i.test(c)) && textEncoders.some((t) => /t5/i.test(t));
+    const hasSvd = checkpoints.some((c) => /svd/i.test(c));
     res.json({
       online: true,
       url: COMFY_URL,
@@ -176,6 +191,7 @@ export function createComfyRouter(): Router {
       reduxReady: Boolean(redux.styleModel && redux.clipVision),
       styleModel: redux.styleModel,
       clipVision: redux.clipVision,
+      animateEngine: hasLtx ? 'ltxv' : (hasSvd ? 'svd' : null),
     });
   });
 
@@ -470,6 +486,218 @@ export function createComfyRouter(): Router {
       }
 
       res.json({ frameUrls, fps: 25, cached: false });
+    } catch (err) {
+      res.status(500).json({ fallback: true, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- Stage 2b: Image-to-Video Action Animation (auto-selects LTX-Video if installed, else native SVD-XT 1.1!) ----
+  router.post('/animate', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : 'smooth cinematic motion, subtle camera movement, rich atmosphere';
+    const durationSec = typeof body.durationSec === 'number' ? Math.max(1.5, Math.min(6.0, body.durationSec)) : 3.0;
+    const width = typeof body.width === 'number' ? Math.max(384, Math.min(1024, Math.round(body.width / 32) * 32)) : 768;
+    const height = typeof body.height === 'number' ? Math.max(384, Math.min(1024, Math.round(body.height / 32) * 32)) : 448;
+    const seed = typeof body.seed === 'number' ? Math.floor(body.seed) : 42;
+
+    if (!imageUrl) {
+      res.status(400).json({ error: 'imageUrl is required' });
+      return;
+    }
+
+    try {
+      const localImg = join(ROOT, imageUrl.replace(/^\//, '').split('?')[0]);
+      if (!existsSync(localImg)) {
+        res.status(404).json({ error: 'Source keyframe image not found on disk.' });
+        return;
+      }
+
+      const [checkpoints, textEncoders] = await Promise.all([fetchComfyCheckpoints(), fetchTextEncoders()]);
+      const ltxCkpt = checkpoints.find((c) => /ltx/i.test(c));
+      const t5Enc = textEncoders.find((t) => /t5/i.test(t));
+      const svdCkpt = checkpoints.find((c) => /svd/i.test(c));
+      const engine = (ltxCkpt && t5Enc) ? 'ltxv' : (svdCkpt ? 'svd' : null);
+
+      if (!engine) {
+        res.status(503).json({
+          fallback: true,
+          error: 'No local I2V model found (install LTX-Video + T5-XXL or SVD-XT 1.1 in ComfyUI/models/).',
+        });
+        return;
+      }
+
+      const outFps = engine === 'ltxv' ? 24 : 8;
+      const key = createHash('sha1')
+        .update(`anim|${engine}|${imageUrl}|${width}x${height}|${durationSec.toFixed(1)}|${seed}|${prompt.slice(0, 120)}`)
+        .digest('hex')
+        .slice(0, 20);
+      const outDir = join(COMFY_CACHE, 'anim', key);
+      if (existsSync(outDir)) {
+        const existing = (await readdir(outDir)).filter((f) => f.endsWith('.png')).sort();
+        if (existing.length > 0) {
+          res.json({
+            frameUrls: existing.map((f) => `/cache/comfy/anim/${key}/${f}`),
+            fps: outFps,
+            engine,
+            cached: true,
+          });
+          return;
+        }
+      }
+
+      await mkdir(COMFY_INPUT_DIR, { recursive: true });
+      const imgInName = `qms_anim_${key}_${basename(localImg)}`;
+      await copyFile(localImg, join(COMFY_INPUT_DIR, imgInName));
+
+      let workflow: Record<string, unknown>;
+      if (engine === 'ltxv') {
+        // Native ComfyUI LTX-Video I2V workflow (length must be 8*k + 1)
+        const rawFrames = Math.max(25, Math.min(97, Math.round(durationSec * 24)));
+        const ltxLength = Math.floor((rawFrames - 1) / 8) * 8 + 1;
+        workflow = {
+          '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ltxCkpt } },
+          '2': { class_type: 'CLIPLoader', inputs: { clip_name: t5Enc, type: 'ltxv' } },
+          '3': { class_type: 'LoadImage', inputs: { image: imgInName } },
+          '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
+          '5': { class_type: 'CLIPTextEncode', inputs: { text: 'low quality, worst quality, deformed, jittery, distorted', clip: ['2', 0] } },
+          '6': { class_type: 'LTXVConditioning', inputs: { positive: ['4', 0], negative: ['5', 0], frame_rate: 24.0 } },
+          '7': {
+            class_type: 'LTXVImgToVideo',
+            inputs: {
+              positive: ['6', 0],
+              negative: ['6', 1],
+              vae: ['1', 2],
+              image: ['3', 0],
+              width,
+              height,
+              length: ltxLength,
+              batch_size: 1,
+              strength: 0.9,
+            },
+          },
+          '8': { class_type: 'LTXVScheduler', inputs: { steps: 12, max_shift: 2.05, base_shift: 0.95, stretch: true, terminal: 0.1 } },
+          '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
+          '10': {
+            class_type: 'SamplerCustom',
+            inputs: {
+              model: ['1', 0],
+              add_noise: true,
+              noise_seed: seed,
+              cfg: 3.0,
+              positive: ['7', 0],
+              negative: ['7', 1],
+              sampler: ['9', 0],
+              sigmas: ['8', 0],
+              latent_image: ['7', 2],
+            },
+          },
+          '11': { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['1', 2] } },
+          '12': { class_type: 'SaveImage', inputs: { filename_prefix: `qms_anim_${key}`, images: ['11', 0] } },
+        };
+      } else {
+        // Native ComfyUI SVD-XT 1.1 I2V workflow (works out of the box with svd_xt_1_1.safetensors!)
+        const svdW = Math.round(Math.min(1024, Math.max(512, width)) / 64) * 64;
+        const svdH = Math.round(Math.min(576, Math.max(320, height)) / 64) * 64;
+        const svdFrames = Math.max(14, Math.min(25, Math.round(durationSec * 8)));
+        workflow = {
+          '1': { class_type: 'ImageOnlyCheckpointLoader', inputs: { ckpt_name: svdCkpt } },
+          '2': { class_type: 'LoadImage', inputs: { image: imgInName } },
+          '3': {
+            class_type: 'SVD_img2vid_Conditioning',
+            inputs: {
+              clip_vision: ['1', 1],
+              init_image: ['2', 0],
+              vae: ['1', 2],
+              width: svdW,
+              height: svdH,
+              video_frames: svdFrames,
+              motion_bucket_id: 110,
+              fps: 8,
+              augmentation_level: 0.02,
+            },
+          },
+          '4': {
+            class_type: 'KSampler',
+            inputs: {
+              model: ['1', 0],
+              seed,
+              steps: 16,
+              cfg: 2.5,
+              sampler_name: 'euler',
+              scheduler: 'karras',
+              positive: ['3', 0],
+              negative: ['3', 1],
+              latent_image: ['3', 2],
+              denoise: 1.0,
+            },
+          },
+          '5': { class_type: 'VAEDecode', inputs: { samples: ['4', 0], vae: ['1', 2] } },
+          '6': { class_type: 'SaveImage', inputs: { filename_prefix: `qms_anim_${key}`, images: ['5', 0] } },
+        };
+      }
+
+      const qRes = await fetch(`${COMFY_URL}/prompt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: workflow }),
+      });
+      if (!qRes.ok) {
+        res.status(502).json({ fallback: true, error: `ComfyUI I2V rejected prompt: ${(await qRes.text()).slice(0, 300)}` });
+        return;
+      }
+      const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
+
+      let imagesOut: Array<{ filename: string; subfolder: string; type: string }> = [];
+      let execError: string | null = null;
+      const deadline = Date.now() + 600_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
+        if (!hRes.ok) continue;
+        const hist = (await hRes.json()) as Record<string, {
+          status?: { status_str?: string; messages?: Array<[string, Record<string, unknown>]> };
+          outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
+        }>;
+        const entry = hist[promptId];
+        if (!entry) continue;
+        if (entry.status?.status_str === 'error') {
+          execError = JSON.stringify(entry.status.messages ?? 'I2V execution error').slice(0, 300);
+          break;
+        }
+        if (entry.outputs) {
+          for (const nodeOut of Object.values(entry.outputs)) {
+            if (nodeOut.images && nodeOut.images.length > 0) {
+              imagesOut = nodeOut.images;
+              break;
+            }
+          }
+          if (imagesOut.length > 0) break;
+        }
+      }
+
+      if (execError) {
+        res.status(422).json({ fallback: true, error: execError });
+        return;
+      }
+      if (imagesOut.length === 0) {
+        res.status(504).json({ fallback: true, error: 'Timed out waiting for ComfyUI I2V animation.' });
+        return;
+      }
+
+      await mkdir(outDir, { recursive: true });
+      const frameUrls: string[] = [];
+      for (let i = 0; i < imagesOut.length; i++) {
+        const meta = imagesOut[i];
+        const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(meta.filename)}&subfolder=${encodeURIComponent(meta.subfolder)}&type=${encodeURIComponent(meta.type)}`;
+        const ir = await fetch(viewUrl);
+        if (!ir.ok) continue;
+        const fname = `frame_${String(i).padStart(4, '0')}.png`;
+        await writeFile(join(outDir, fname), Buffer.from(await ir.arrayBuffer()));
+        frameUrls.push(`/cache/comfy/anim/${key}/${fname}`);
+      }
+
+      res.json({ frameUrls, fps: outFps, engine, cached: false });
     } catch (err) {
       res.status(500).json({ fallback: true, error: err instanceof Error ? err.message : String(err) });
     }
