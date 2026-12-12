@@ -621,6 +621,21 @@ export function createLlmRouter(): Router {
       : 'Available on Kindle Unlimited';
     const coverDataUrl = typeof body.coverDataUrl === 'string' ? body.coverDataUrl : '';
     const litrpg = body.litrpg === true;
+    // Optional story context (from Showrunner outline) so the adapter knows what this chapter is FOR.
+    const ctxRaw = (body.storyContext && typeof body.storyContext === 'object') ? body.storyContext as Record<string, unknown> : {};
+    const ctxStr = (k: string, max = 1200): string => (typeof ctxRaw[k] === 'string' ? (ctxRaw[k] as string).trim().slice(0, max) : '');
+    const ctxNum = (k: string): number => (typeof ctxRaw[k] === 'number' && Number.isFinite(ctxRaw[k]) ? Math.floor(ctxRaw[k] as number) : 0);
+    const story = {
+      logline: ctxStr('logline', 400),
+      chapterNumber: ctxNum('chapterNumber'),
+      totalChapters: ctxNum('totalChapters'),
+      chapterTitle: ctxStr('chapterTitle', 200),
+      summary: ctxStr('summary'),
+      keyScene: ctxStr('keyScene'),
+      cliffhanger: ctxStr('cliffhanger'),
+      previously: ctxStr('previously', 2000),
+    };
+    const hasStoryContext = Boolean(story.summary || story.keyScene || story.cliffhanger || story.previously);
 
     if (!excerpt) {
       res.status(400).json({ error: 'Please paste a book excerpt or chapter scene first.' });
@@ -738,6 +753,13 @@ export function createLlmRouter(): Router {
       '- CLEAR STORYTELLING FIRST: Assume the viewer has NEVER read the book. Your opening 1-2 narrator lines MUST clearly introduce WHO the main character is, WHERE they are, and WHAT is at stake in plain, concrete English.',
       '- CAUSE -> ACTION -> CONSEQUENCE: Every scene and beat must connect logically to the previous one so the plot is effortless to follow from beginning to end. Do NOT jump randomly between unintroduced side characters.',
       '- NATURAL DIALOGUE ONLY: Characters only speak natural human dialogue (NEVER poetic self-narration like "Red across the visor, alarms screaming"). Put visual/action narration in "narrator" lines.',
+      ...(hasStoryContext
+        ? [
+            '- USE THE CHAPTER PLAN: A CHAPTER PLAN is provided with the excerpt. Use it to decide which moments matter most. The KEY SCENE must be clearly dramatized on screen, the main plot beat must be unmistakable, and the episode must END on the planned CLIFFHANGER.',
+            '- When trimming the prose to fit, cut descriptive flourishes and minor side moments FIRST — never cut the events that move the plot forward.',
+            '- If a PREVIOUSLY recap is provided, the very first narrator line must briefly (one sentence) remind the viewer where the story left off before moving forward.',
+          ]
+        : []),
       `- Valid character fallback IDs (for 3D preview): ${manifestIds.slice(0, 8).join(', ')}.`,
       `- Valid Kokoro voices: ${voiceHint}. Give EVERY cast member a distinct voice! Use bm_george or am_adam for "narrator".`,
       '- EVERY speaking character in cast MUST separate permanent "identity" (age, face, exact hair color & hairstyle, build) from "defaultOutfit" (clothes/armor).',
@@ -758,7 +780,21 @@ export function createLlmRouter(): Router {
       bookTitle ? `Book Title: "${bookTitle}"` : 'Book Title: (infer a punchy title from the excerpt)',
       author ? `Author: ${author}` : '',
       `CTA URL / Tagline: ${ctaUrl}`,
-      `Mode: ${isHook ? 'TikTok Book Hook Trailer (30-55s cliffhanger)' : 'Animated Episode Scene (60-120s)'}`,
+      `Mode: ${isHook ? 'TikTok Book Hook Trailer (30-55s cliffhanger)' : 'Animated Episode Scene (90-150s)'}`,
+      ...(hasStoryContext
+        ? [
+            '',
+            'CHAPTER PLAN (what this episode must accomplish):',
+            story.logline ? `Series Logline: ${story.logline}` : '',
+            story.chapterNumber
+              ? `Episode: ${story.chapterNumber}${story.totalChapters ? ` of ${story.totalChapters}` : ''}${story.chapterTitle ? ` — "${story.chapterTitle}"` : ''}`
+              : '',
+            story.previously ? `PREVIOUSLY: ${story.previously}` : 'PREVIOUSLY: (This is the first episode — introduce the world and main character clearly.)',
+            story.summary ? `MAIN PLOT BEAT: ${story.summary}` : '',
+            story.keyScene ? `KEY SCENE (must be on screen): ${story.keyScene}` : '',
+            story.cliffhanger ? `ENDING CLIFFHANGER (end here): ${story.cliffhanger}` : '',
+          ]
+        : []),
       '',
       'BOOK EXCERPT TO ADAPT:',
       '"""',
@@ -881,7 +917,7 @@ export function createLlmRouter(): Router {
         }
       }
 
-      console.log(`[llm/book-to-skit] adapted "${titleStr}" (${mode}) -> project "${slug}" (series: "${updatedBible.slug}")`);
+      console.log(`[llm/book-to-skit] adapted "${titleStr}" (${mode}) -> project "${slug}" (series: "${updatedBible.slug}")${hasStoryContext ? ' [with chapter plan + recap]' : ''}${litrpg ? ' [LitRPG]' : ''}`);
       res.json({ screenplay: normalized, suggestedProjectName: slug, coverUrl, seriesSlug: updatedBible.slug, seriesBible: updatedBible });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

@@ -246,6 +246,8 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
         try {
           // 1. Write Chapter_XX.md to C:\Projects\Books\<Title>\manuscript\
           setChProgress('1/4 Writing chapter prose via Qwen…', 10);
+          // Recap of chapters BEFORE this one (captured before we push this chapter's recap)
+          const priorRecap = recaps.slice(-4).join('\n');
           const wRes = await fetch('/api/showrunner/write-chapter', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -257,7 +259,7 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
               notes: notesEl.value.trim(),
               cast: pitch.cast,
               chapter: ch,
-              previousSummary: recaps.slice(-4).join('\n'),
+              previousSummary: priorRecap,
               wordsPerChapter,
             }),
           });
@@ -284,6 +286,17 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
               mode: 'episode',
               ctaUrl: `Original Series on BartFlix`,
               litrpg: Boolean(litrpgCheck?.checked),
+              // Story context so the adapter knows what this chapter is FOR (not just its raw prose)
+              storyContext: {
+                logline: pitch.logline,
+                chapterNumber: ch.number,
+                totalChapters: pitch.chapters.length,
+                chapterTitle: ch.title,
+                summary: ch.summary,
+                keyScene: ch.keyScene,
+                cliffhanger: ch.cliffhanger,
+                previously: priorRecap,
+              },
             }),
           });
           const llmData = (await llmRes.json()) as { screenplay?: Screenplay; error?: string };
