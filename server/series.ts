@@ -81,6 +81,16 @@ export async function loadSeriesBible(slug: string): Promise<SeriesBible | null>
   }
 }
 
+export function sanitizeIdentity(raw: string): string {
+  return raw
+    .replace(/PERMANENT\s+locked\s+traits\s+ONLY\s*:\s*/gi, '')
+    .replace(/\(?\s*NO\s+clothes\s+here!?\s*\)?/gi, '')
+    .replace(/\(\s*this\s+stays\s+identical[^)]*\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[,;:\s-]+|[,;:\s-]+$/g, '')
+    .trim();
+}
+
 export async function saveSeriesBible(bible: SeriesBible): Promise<SeriesBible> {
   const clean = slugifySeries(bible.slug || bible.title);
   const dir = join(SERIES_DIR, clean);
@@ -94,7 +104,7 @@ export async function saveSeriesBible(bible: SeriesBible): Promise<SeriesBible> 
       name: c.name || c.id,
       character: c.character || 'avatar_c',
       voice: c.voice || 'am_adam',
-      identity: (c.identity || '').trim(),
+      identity: sanitizeIdentity(c.identity || ''),
       ...(c.defaultOutfit?.trim() ? { defaultOutfit: c.defaultOutfit.trim() } : {}),
       seed: typeof c.seed === 'number' && Number.isFinite(c.seed)
         ? Math.floor(c.seed)

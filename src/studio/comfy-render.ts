@@ -94,18 +94,26 @@ function describeCastMember(sp: Screenplay, castId?: string, beat?: TimelineBeat
   return `${lockedIdentity}${outfitClause}${costumeDesc}${posture}`;
 }
 
-/** Find a cast member referenced by a narrator/action visualPrompt (explicit featuredWho or by name). */
+/** Find a cast member referenced by a visualPrompt (explicit featuredWho, name mention, or speaking character fallback!). */
 function detectFeaturedMember(sp: Screenplay, beat: TimelineBeat) {
   if (beat.featuredWho) {
     const explicit = sp.cast.find((c) => c.id === beat.featuredWho && !c.isNarrator);
     if (explicit) return explicit;
   }
   const vp = (beat.visualPrompt ?? '').toLowerCase();
-  if (!vp) return undefined;
-  return sp.cast.find((c) => !c.isNarrator && c.id !== 'narrator' && (
-    (c.name && c.name.length >= 3 && vp.includes(c.name.toLowerCase()))
-    || (c.id.length >= 3 && vp.includes(c.id.toLowerCase()))
-  ));
+  if (vp) {
+    const byName = sp.cast.find((c) => !c.isNarrator && c.id !== 'narrator' && (
+      (c.name && c.name.length >= 3 && vp.includes(c.name.toLowerCase()))
+      || (c.id.length >= 3 && vp.includes(c.id.toLowerCase()))
+    ));
+    if (byName) return byName;
+  }
+  // If this is a speaking character's own dialogue beat (not narrator), always lock that speaker!
+  if (beat.who && beat.who !== 'narrator') {
+    const speaker = sp.cast.find((c) => c.id === beat.who && !c.isNarrator);
+    if (speaker) return speaker;
+  }
+  return undefined;
 }
 
 function buildBeatPrompt(

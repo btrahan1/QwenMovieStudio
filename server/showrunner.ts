@@ -9,7 +9,7 @@ import { Router } from 'express';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { VOICE_INFO } from './tts.js';
-import { saveSeriesBible, slugifySeries, stableSeedForCharacter, type SeriesCastMember } from './series.js';
+import { sanitizeIdentity, saveSeriesBible, slugifySeries, stableSeedForCharacter, type SeriesCastMember } from './series.js';
 
 const LLM_URL = process.env.LLM_URL ?? 'http://localhost:8081/v1';
 const LLM_MODEL = process.env.LLM_MODEL ?? 'qwen4-35b-a3b';
@@ -127,8 +127,8 @@ export function createShowrunnerRouter(): Router {
       '      "name": "Full Character Name",',
       '      "character": "avatar_c",',
       '      "voice": "am_adam",',
-      '      "identity": "PERMANENT locked traits ONLY: age, gender, race/species, face shape, eyes, exact hair color & hairstyle, build (NO clothes here!)",',
-      '      "defaultOutfit": "signature default outfit/armor/accessories"',
+      '      "identity": "28-year-old lean human male, sharp jawline, green eyes, messy dark brown hair, crooked grin",',
+      '      "defaultOutfit": "dark leather jacket, worn boots, silver pendant"',
       '    }',
       '  ],',
       '  "chapters": [',
@@ -178,7 +178,7 @@ export function createShowrunnerRouter(): Router {
           name: (typeof c.name === 'string' && c.name.trim()) ? c.name.trim() : id,
           character: (typeof c.character === 'string' && c.character.trim()) ? c.character.trim() : 'avatar_c',
           voice: (typeof c.voice === 'string' && c.voice.trim()) ? c.voice.trim() : 'am_adam',
-          identity: (typeof c.identity === 'string' && c.identity.trim()) ? c.identity.trim() : 'distinctive stylized character',
+          identity: (typeof c.identity === 'string' && c.identity.trim()) ? sanitizeIdentity(c.identity) : 'distinctive stylized character',
           ...(typeof c.defaultOutfit === 'string' && c.defaultOutfit.trim() ? { defaultOutfit: c.defaultOutfit.trim() } : {}),
           seed: stableSeedForCharacter(slug, id),
           ...(c.isNarrator || id === 'narrator' ? { isNarrator: true } : {}),

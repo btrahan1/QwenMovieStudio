@@ -227,10 +227,26 @@ export function drawStudioOverlay(
     caption = null;
   }
 
-  // ---- 1. Kinetic TikTok Captions (auto-wrapped + auto-scaled so text NEVER clips on 9:16!) ----
+  // ---- 1. Kinetic TikTok Captions (weighted word timing + auto-wrapped + auto-scaled!) ----
   if (caption && caption.text.trim()) {
     const words = caption.text.trim().split(/\s+/);
-    const activeIdx = Math.min(words.length - 1, Math.max(0, Math.floor(caption.progress * words.length)));
+    // Weight each word by spoken length + punctuation pauses so the yellow highlight stays locked to TTS!
+    const weights = words.map((w) => {
+      const letters = w.replace(/[^a-zA-Z0-9]/g, '').length;
+      const punctPause = /[.!?…]$/.test(w) ? 4.5 : /[,;:—–-]$/.test(w) ? 2.4 : 0;
+      return Math.max(2, letters) + punctPause;
+    });
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    const targetWeight = Math.max(0, Math.min(1, caption.progress)) * totalWeight;
+    let acc = 0;
+    let activeIdx = words.length - 1;
+    for (let i = 0; i < words.length; i++) {
+      acc += weights[i];
+      if (targetWeight <= acc) {
+        activeIdx = i;
+        break;
+      }
+    }
     const isVertical = height > width;
     // Show a punchy rolling window (CapCut / Hormozi style)
     const winSize = isVertical ? 4 : 6;

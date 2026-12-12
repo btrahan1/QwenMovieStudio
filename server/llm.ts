@@ -17,6 +17,7 @@ import { VOICE_INFO } from './tts.js';
 import {
   loadSeriesBible,
   mergeCastIntoSeries,
+  sanitizeIdentity,
   slugifySeries,
   stableSeedForCharacter,
   type SeriesBible,
@@ -243,7 +244,7 @@ function normalizeScreenplay(sp: Record<string, unknown>, fallbackCastIds: strin
       entry.appearance = c.appearance.trim();
     }
     if (typeof c.identity === 'string' && c.identity.trim()) {
-      entry.identity = c.identity.trim();
+      entry.identity = sanitizeIdentity(c.identity);
     }
     if (typeof c.defaultOutfit === 'string' && c.defaultOutfit.trim()) {
       entry.defaultOutfit = c.defaultOutfit.trim();
@@ -679,8 +680,8 @@ export function createLlmRouter(): Router {
       '      "character": "avatar_c",',
       '      "voice": "am_adam",',
       '      "name": "Character Name",',
-      '      "identity": "PERMANENT locked traits ONLY: age, gender, race/species, face shape, eyes, exact hair color & hairstyle, build (NO clothes here — this stays identical across the entire series!)",',
-      '      "defaultOutfit": "default clothing/armor/accessories (can be overridden per scene via scene.outfits or beat.outfit!)"',
+      '      "identity": "28-year-old lean human male, sharp jawline, green eyes, messy dark brown hair, crooked grin",',
+      '      "defaultOutfit": "dark leather dungeon armor, tattered traveler cloak"',
       '    }',
       '  ],',
       '  "scenes": [',
