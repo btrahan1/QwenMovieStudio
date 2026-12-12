@@ -155,7 +155,7 @@ function buildBeatPrompt(
     ? 'head-and-shoulders close-up portrait facing forward toward camera, face clearly visible in upper center'
     : (beat.camera === 'two_shot' || beat.camera === 'wide'
       ? 'medium two-shot framing'
-      : 'tight expressive close-up portrait framing');
+      : 'medium close-up cinematic framing with generous headroom above head, full head and shoulders in frame');
 
   const actor = describeCastMember(sp, beat.who, beat);
   const emotionCue: Record<string, string> = {
@@ -478,11 +478,11 @@ export async function renderWithComfyUI(opts: ComfyRenderOptions): Promise<Rende
       ctx.fillStyle = '#090d16';
       ctx.fillRect(0, 0, format.width, format.height);
 
-      // Cover-fit image
+      // Cover-fit image with top-safe anchor (0.15) so Ken Burns zoom never clips the top of heads
       const scale = Math.max(format.width / drawImg.naturalWidth, format.height / drawImg.naturalHeight) * zoom;
       const dw = drawImg.naturalWidth * scale;
       const dh = drawImg.naturalHeight * scale;
-      ctx.drawImage(drawImg, (format.width - dw) / 2, (format.height - dh) / 2, dw, dh);
+      ctx.drawImage(drawImg, (format.width - dw) / 2, (format.height - dh) * 0.15, dw, dh);
 
       // Build overlay states (captions, product showcase card, LitRPG system box, CTA end card)
       let caption: CaptionState | null = null;
