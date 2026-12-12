@@ -85,6 +85,8 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
   const pitchCastEl = document.getElementById('sr-pitch-cast') as HTMLDivElement;
   const pitchListEl = document.getElementById('sr-pitch-chapters') as HTMLDivElement;
   const progressBar = document.getElementById('sr-progress-bar') as HTMLDivElement;
+  const pctLabel = document.getElementById('sr-pct-label') as HTMLSpanElement | null;
+  const elapsedLabel = document.getElementById('sr-elapsed-label') as HTMLSpanElement | null;
   const summaryEl = document.getElementById('sr-summary') as HTMLDivElement;
   const errorEl = document.getElementById('sr-error') as HTMLDivElement;
   const goRenderBtn = document.getElementById('sr-go-render') as HTMLButtonElement;
@@ -95,7 +97,15 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
   let currentPitch: SeasonPitch | null = null;
   let running = false;
   let activeJobId: string | null = null;
-  const rowStatus = new Map<number, { text: string; color?: string; mp4Url?: string }>();
+  const rowStatus = new Map<number, { text: string; pct: number; color?: string; mp4Url?: string }>();
+
+  function formatElapsed(startedAtIso?: string): string {
+    if (!startedAtIso) return '';
+    const sec = Math.max(0, Math.floor((Date.now() - new Date(startedAtIso).getTime()) / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? `${m}m ${String(s).padStart(2, '0')}s elapsed` : `${s}s elapsed`;
+  }
 
   // Starter preset chips
   modal.querySelectorAll<HTMLButtonElement>('[data-sr-preset]').forEach((btn) => {
@@ -130,9 +140,12 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
       row.style.cssText = 'display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:7px 9px; border-bottom:1px solid var(--border); font-size:12px;';
       const left = document.createElement('div');
       left.style.cssText = 'flex:1; min-width:0;';
-      left.innerHTML = `<div style="font-weight:700;">Ch ${ch.number}: ${ch.title}</div>`
+      left.innerHTML = `<div style="display:flex; justify-content:space-between; gap:6px; font-weight:700;"><span>Ch ${ch.number}: ${ch.title}</span>${st ? `<span style="color:${st.color ?? '#38bdf8'}; font-size:11px;">${st.pct}%</span>` : ''}</div>`
         + `<div style="font-size:11px; color:var(--muted); margin-top:2px;">${ch.summary}</div>`
-        + (st ? `<div style="font-size:11px; margin-top:3px; font-weight:600; color:${st.color ?? '#38bdf8'};">${st.text}</div>` : '');
+        + (st
+          ? `<div style="width:100%; height:5px; background:#0f172a; border-radius:3px; overflow:hidden; margin-top:5px;"><div style="height:100%; width:${st.pct}%; background:${st.color ?? '#38bdf8'}; transition:width 0.25s;"></div></div>`
+            + `<div style="font-size:11px; margin-top:3px; font-weight:600; color:${st.color ?? '#38bdf8'};">${st.text}</div>`
+          : '');
       row.appendChild(left);
       if (st?.mp4Url) {
         const a = document.createElement('a');
@@ -149,13 +162,63 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
     goBookOnlyBtn.disabled = running;
   }
 
+  async function attachToJob(jobId: string, titleForStatus: string): Promise<void> {
+    running = true;
+    activeJobId = jobId;
+    pitchBtn.disabled = true;
+    stopBtn.hidden = false;
+    stopBtn.disabled = false;
+    stopBtn.textContent = 'Stop';
+    renderPitchPreview();
+    try {
+      const finalJob = await pollStudioJob(jobId, (job) => {
+        progressBar.style.width = `${job.pct}%`;
+        const doneCount = job.chapters.filter((c) => c.state === 'done').length;
+        if (pctLabel) pctLabel.textContent = `${job.pct}%  ·  ${doneCount} / ${job.chapters.length} chapters done`;
+        if (elapsedLabel) elapsedLabel.textContent = formatElapsed(job.startedAt);
+        summaryEl.textContent = job.statusText;
+        hooks.onStatus(`AI Series "${titleForStatus}": ${job.statusText}`);
+        for (const r of job.chapters) {
+          const color = r.state === 'done'
+            ? '#4caf7d'
+            : r.state === 'error'
+              ? '#ff7b7b'
+              : r.state === 'cancelled'
+                ? '#94a3b8'
+                : '#38bdf8';
+          rowStatus.set(r.chapterNumber, { text: r.statusText, pct: r.pct ?? 0, color, mp4Url: r.mp4Url });
+        }
+        renderPitchPreview();
+      }, 800);
+
+      progressBar.style.width = `${finalJob.pct}%`;
+      const doneCount = finalJob.chapters.filter((c) => c.state === 'done').length;
+      if (pctLabel) pctLabel.textContent = `${finalJob.pct}%  ·  ${doneCount} / ${finalJob.chapters.length} chapters done`;
+      if (elapsedLabel) elapsedLabel.textContent = formatElapsed(finalJob.startedAt);
+      summaryEl.textContent = finalJob.statusText;
+      await hooks.onProjectsUpdated();
+    } finally {
+      running = false;
+      activeJobId = null;
+      pitchBtn.disabled = false;
+      stopBtn.hidden = true;
+      renderPitchPreview();
+    }
+  }
+
   openBtn.addEventListener('click', () => {
     errorEl.textContent = '';
     modal.hidden = false;
+    // Auto-reattach if a showrunner job is already running on the server!
+    if (!running) {
+      void fetch('/api/jobs').then((r) => r.json()).then((d: { jobs?: Array<{ id: string; kind: string; state: string; title: string }> }) => {
+        const live = (d.jobs ?? []).find((j) => j.kind === 'showrunner' && j.state === 'running');
+        if (live && !running) void attachToJob(live.id, live.title);
+      }).catch(() => undefined);
+    }
   });
 
   closeBtn.addEventListener('click', () => {
-    if (running) return;
     modal.hidden = true;
   });
 
@@ -239,36 +302,13 @@ export function initShowrunner(hooks: ShowrunnerHooks): void {
       if (!startRes.ok || !startData.jobId) {
         throw new Error(startData.error ?? `Failed to start showrunner job (HTTP ${startRes.status})`);
       }
-      activeJobId = startData.jobId;
-
-      const finalJob = await pollStudioJob(activeJobId, (job) => {
-        progressBar.style.width = `${job.pct}%`;
-        summaryEl.textContent = job.statusText;
-        hooks.onStatus(`AI Series "${pitch.title}": ${job.statusText}`);
-        for (const r of job.chapters) {
-          const color = r.state === 'done'
-            ? '#4caf7d'
-            : r.state === 'error'
-              ? '#ff7b7b'
-              : r.state === 'cancelled'
-                ? '#94a3b8'
-                : '#38bdf8';
-          rowStatus.set(r.chapterNumber, { text: r.statusText, color, mp4Url: r.mp4Url });
-        }
-        renderPitchPreview();
-      }, 800);
-
-      progressBar.style.width = `${finalJob.pct}%`;
-      summaryEl.textContent = finalJob.statusText;
-      await hooks.onProjectsUpdated();
+      await attachToJob(startData.jobId, pitch.title);
     } catch (err) {
       errorEl.textContent = err instanceof Error ? err.message : String(err);
-    } finally {
       running = false;
       activeJobId = null;
       pitchBtn.disabled = false;
       stopBtn.hidden = true;
-      closeBtn.disabled = false;
       renderPitchPreview();
     }
   }

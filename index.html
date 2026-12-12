@@ -176,8 +176,8 @@
     }
     .modal-box h3 { margin: 0; font-size: 16px; }
     .modal-status { font-size: 12px; color: var(--muted); word-break: break-all; }
-    .modal-bar-outer { width: 100%; height: 10px; background: var(--panel-2); border-radius: 5px; overflow: hidden; }
-    .modal-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.15s; }
+    .modal-bar-outer { width: 100%; height: 14px; background: #0f172a; border: 1px solid #334155; border-radius: 7px; overflow: hidden; }
+    .modal-bar { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #818cf8); transition: width 0.25s ease; }
     .modal-box button, .modal-download {
       background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
       border-radius: 6px; padding: 8px 14px; font-size: 13px; cursor: pointer;
@@ -552,6 +552,10 @@
         <div id="sr-pitch-chapters" style="max-height:200px; overflow-y:auto; background:var(--panel-2); border:1px solid var(--border); border-radius:8px;"></div>
       </div>
 
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12px; font-weight:700; color:#e2e8f0;">
+        <span id="sr-pct-label">Ready</span>
+        <span id="sr-elapsed-label" style="color:var(--muted); font-weight:500;"></span>
+      </div>
       <div class="modal-bar-outer"><div id="sr-progress-bar" class="modal-bar"></div></div>
       <div id="sr-summary" class="modal-status">Enter a story mashup and click Pitch Cast &amp; Outline to preview your brand-new series!</div>
       <div id="sr-error" style="color:#ff7b7b; font-size:12px; white-space:pre-wrap;"></div>
