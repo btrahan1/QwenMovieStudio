@@ -144,9 +144,9 @@ export function createShowrunnerRouter(): Router {
       '',
       'RULES:',
       `- Create EXACTLY ${numChapters} chapters numbered 1..${numChapters} forming a complete, satisfying season arc (Setup -> Escalation -> Midpoint Twist -> Dark Night -> Climax -> Resolution).`,
-      `- Include "narrator" + 3 to 6 memorable, distinct main characters in "cast".`,
+      `- Include "narrator" + 3 to 4 focused, essential main characters in "cast" (do NOT pad the cast with random 1-line side characters!).`,
       `- Valid Kokoro voices: ${voiceList}. Give EVERY character a distinct, well-matched voice!`,
-      '- Make the story genuinely witty, vivid, visual, and full of sharp dialogue (never generic AI clichés!).',
+      '- Make the plot crystal clear, concrete, vivid, and full of sharp natural dialogue (never vague poetry or generic AI clichés!).',
     ].join('\n');
 
     const userPrompt = [
@@ -246,8 +246,9 @@ export function createShowrunnerRouter(): Router {
       `Write approximately ${wordsPerChapter} words of gripping, funny, cinematic prose.`,
       'RULES:',
       `- Start with the markdown heading: # Chapter ${chNum}: ${chapter.title}`,
-      '- Heavy on crisp, punchy dialogue, vivid physical comedy/action, and visual sensory details (makes amazing scenes!).',
-      '- Stay 100% faithful to the character personalities, voices, and ongoing story continuity.',
+      '- Heavy on clear, concrete, plot-driven storytelling, natural spoken dialogue, and vivid action — AVOID cryptic metaphors, vague arthouse poetry, or abstract riddles.',
+      '- Ground WHO, WHERE, and WHAT IS AT STAKE right from the opening lines, and connect every scene cleanly through Cause -> Action -> Consequence.',
+      '- Stay 100% faithful to the character personalities, voices, and ongoing story continuity (stick to the core cast — do not invent random unintroduced characters).',
       '- End on the planned cliffhanger/hook.',
       '- Output ONLY the chapter markdown prose (no meta-commentary or notes).',
     ].join('\n');

@@ -656,7 +656,9 @@ export function createLlmRouter(): Router {
       .join(', ');
 
     const isHook = mode === 'tiktok_hook';
-    const targetLines = isHook ? '6 to 9 punchy lines (30-55 seconds total)' : '10 to 16 dramatic lines (60-120 seconds total)';
+    const targetLines = isHook
+      ? '6 to 9 punchy lines (30-55 seconds total)'
+      : '16 to 24 clear, well-paced lines (90-150 seconds total)';
 
     const systemPrompt = [
       litrpg
@@ -730,7 +732,12 @@ export function createLlmRouter(): Router {
       '}',
       '',
       'RULES:',
-      `- Target ${targetLines}. Keep every spoken line crisp (6-18 words) so captions pop and pacing feels electric.`,
+      isHook
+        ? `- Target ${targetLines}. Keep every spoken line crisp (6-18 words) so captions pop and pacing feels electric.`
+        : `- Target ${targetLines}. Write complete, crystal-clear sentences (10-24 words each) — NO choppy poetic fragments, cryptic metaphors, or vague trailer soundbites!`,
+      '- CLEAR STORYTELLING FIRST: Assume the viewer has NEVER read the book. Your opening 1-2 narrator lines MUST clearly introduce WHO the main character is, WHERE they are, and WHAT is at stake in plain, concrete English.',
+      '- CAUSE -> ACTION -> CONSEQUENCE: Every scene and beat must connect logically to the previous one so the plot is effortless to follow from beginning to end. Do NOT jump randomly between unintroduced side characters.',
+      '- NATURAL DIALOGUE ONLY: Characters only speak natural human dialogue (NEVER poetic self-narration like "Red across the visor, alarms screaming"). Put visual/action narration in "narrator" lines.',
       `- Valid character fallback IDs (for 3D preview): ${manifestIds.slice(0, 8).join(', ')}.`,
       `- Valid Kokoro voices: ${voiceHint}. Give EVERY cast member a distinct voice! Use bm_george or am_adam for "narrator".`,
       '- EVERY speaking character in cast MUST separate permanent "identity" (age, face, exact hair color & hairstyle, build) from "defaultOutfit" (clothes/armor).',
