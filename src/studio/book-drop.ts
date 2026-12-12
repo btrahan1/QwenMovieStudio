@@ -59,6 +59,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
   const ctaInput = document.getElementById('drop-cta') as HTMLInputElement;
   const coverInput = document.getElementById('drop-cover-file') as HTMLInputElement;
   const captionsCheck = document.getElementById('drop-captions') as HTMLInputElement;
+  const reuseScriptCheck = document.getElementById('drop-reuse-script') as HTMLInputElement | null;
   const listEl = document.getElementById('drop-chapter-list') as HTMLDivElement;
   const summaryEl = document.getElementById('drop-summary') as HTMLDivElement;
   const progressBar = document.getElementById('drop-progress-bar') as HTMLDivElement;
@@ -346,65 +347,88 @@ export function initBookDrop(hooks: BookDropHooks): void {
 
         ch.status = 'running';
         try {
-          // 1. Read chapter markdown text
-          setChapterStatus('Reading chapter…', 2);
-          let excerpt = '';
-          if (ch.fileObj) {
-            excerpt = await ch.fileObj.text();
-          } else if (ch.filePath) {
-            const rRes = await fetch('/api/book-drop/read', {
+          const numPrefix = String(ch.chapterNumber).padStart(2, '0');
+          const defaultProjName = ch.projectName || slugify(`${seriesSlug}-ch${numPrefix}-${ch.title}`);
+          let sp: Screenplay | null = null;
+          let projName = defaultProjName;
+
+          // Optional: Keep Existing Script (Re-render Video Only) — skip Qwen and reuse saved screenplay.json!
+          if (reuseScriptCheck?.checked) {
+            setChapterStatus('1/3 Loading saved script (keeping story & dialogue)…', 8);
+            const existingRes = await fetch(`/api/projects/${encodeURIComponent(defaultProjName)}`);
+            if (existingRes.ok) {
+              const existingData = (await existingRes.json()) as Screenplay & { screenplay?: Screenplay };
+              const loaded = existingData.screenplay ?? (Array.isArray(existingData.scenes) ? existingData : null);
+              if (loaded) {
+                sp = loaded;
+                // Keep seriesSlug linked so Flux Redux Reference Portraits are reused
+                if (!sp.seriesSlug && seriesSlug) sp.seriesSlug = seriesSlug;
+              }
+            }
+          }
+
+          if (!sp) {
+            // 1. Read chapter markdown text
+            setChapterStatus('Reading chapter…', 2);
+            let excerpt = '';
+            if (ch.fileObj) {
+              excerpt = await ch.fileObj.text();
+            } else if (ch.filePath) {
+              const rRes = await fetch('/api/book-drop/read', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filePath: ch.filePath }),
+              });
+              const rData = (await rRes.json()) as { text?: string; error?: string };
+              if (!rRes.ok || !rData.text) throw new Error(rData.error ?? 'Failed to read chapter');
+              excerpt = rData.text;
+            }
+            // Trim safely to 14,500 chars if a chapter is huge
+            if (excerpt.length > 14500) excerpt = excerpt.slice(0, 14500);
+
+            // 2. Adapt chapter into screenplay via local Qwen (using locked Series Cast Bible!)
+            setChapterStatus('1/3 Adapting script via Qwen (locked Series Bible)…', 10);
+            const llmRes = await fetch('/api/llm/book-to-skit', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ filePath: ch.filePath }),
+              body: JSON.stringify({
+                excerpt,
+                bookTitle: `${seriesTitle} — ${ch.title}`,
+                seriesSlug,
+                mode,
+                ctaUrl,
+                coverDataUrl,
+              }),
             });
-            const rData = (await rRes.json()) as { text?: string; error?: string };
-            if (!rRes.ok || !rData.text) throw new Error(rData.error ?? 'Failed to read chapter');
-            excerpt = rData.text;
-          }
-          // Trim safely to 14,500 chars if a chapter is huge
-          if (excerpt.length > 14500) excerpt = excerpt.slice(0, 14500);
+            const llmData = (await llmRes.json()) as {
+              screenplay?: Screenplay;
+              suggestedProjectName?: string;
+              error?: string;
+            };
+            if (!llmRes.ok || !llmData.screenplay) {
+              throw new Error(llmData.error ?? `Script generation failed (HTTP ${llmRes.status})`);
+            }
+            if (cancelRequested) {
+              ch.status = 'cancelled';
+              ch.statusText = 'Cancelled';
+              renderList();
+              break;
+            }
 
-          // 2. Adapt chapter into screenplay via local Qwen (using locked Series Cast Bible!)
-          setChapterStatus('1/3 Adapting script via Qwen (locked Series Bible)…', 10);
-          const llmRes = await fetch('/api/llm/book-to-skit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              excerpt,
-              bookTitle: `${seriesTitle} — ${ch.title}`,
-              seriesSlug,
-              mode,
-              ctaUrl,
-              coverDataUrl,
-            }),
-          });
-          const llmData = (await llmRes.json()) as {
-            screenplay?: Screenplay;
-            suggestedProjectName?: string;
-            error?: string;
-          };
-          if (!llmRes.ok || !llmData.screenplay) {
-            throw new Error(llmData.error ?? `Script generation failed (HTTP ${llmRes.status})`);
-          }
-          if (cancelRequested) {
-            ch.status = 'cancelled';
-            ch.statusText = 'Cancelled';
-            renderList();
-            break;
-          }
+            sp = llmData.screenplay;
+            projName = slugify(`${seriesSlug}-ch${numPrefix}-${ch.title}`);
+            ch.projectName = projName;
 
-          const sp = llmData.screenplay;
-          const numPrefix = String(ch.chapterNumber).padStart(2, '0');
-          const projName = slugify(`${seriesSlug}-ch${numPrefix}-${ch.title}`);
-          ch.projectName = projName;
-
-          // Save screenplay to projects/<projName>/screenplay.json
-          const saveRes = await fetch(`/api/projects/${encodeURIComponent(projName)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(sp),
-          });
-          if (!saveRes.ok) throw new Error(`Failed to save project "${projName}"`);
+            // Save screenplay to projects/<projName>/screenplay.json
+            const saveRes = await fetch(`/api/projects/${encodeURIComponent(projName)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(sp),
+            });
+            if (!saveRes.ok) throw new Error(`Failed to save project "${projName}"`);
+          } else {
+            ch.projectName = projName;
+          }
 
           // 3. Synthesize Kokoro TTS voices & build timeline
           setChapterStatus('2/3 Synthesizing Kokoro voices…', 25);

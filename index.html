@@ -452,10 +452,15 @@
         </div>
       </div>
 
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px;">
-        <label class="toggle" style="color:var(--text);">
-          <input type="checkbox" id="drop-captions" checked /> Burn Kinetic Captions + LitRPG System Boxes
-        </label>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px; flex-wrap:wrap;">
+        <div style="display:flex; flex-direction:column; gap:4px;">
+          <label class="toggle" style="color:var(--text);">
+            <input type="checkbox" id="drop-captions" checked /> Burn Kinetic Captions + LitRPG System Boxes
+          </label>
+          <label class="toggle" style="color:var(--text);" title="Skip Qwen script rewriting and reuse each chapter's saved screenplay.json + cached voices — re-renders video only!">
+            <input type="checkbox" id="drop-reuse-script" /> &#128260; Keep Existing Script (Re-render Video Only)
+          </label>
+        </div>
         <div style="display:flex; gap:6px;">
           <button id="drop-select-all" style="font-size:11px; padding:4px 8px;">Select All</button>
           <button id="drop-select-none" style="font-size:11px; padding:4px 8px;">Deselect All</button>
