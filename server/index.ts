@@ -231,9 +231,28 @@ app.post('/api/book-drop/scan', async (req, res) => {
         chapterNumber: num === Number.MAX_SAFE_INTEGER ? idx + 1 : num,
       });
     }
+    // Prefer exact series title from outline.json (in folder or parent), and avoid naming the book "manuscript"/"chapters"
+    const dirBase = basename(resolvedDir);
+    const parentDir = dirname(resolvedDir);
+    const fallbackName = (/^(manuscript|chapters?|text|drafts?)$/i.test(dirBase) ? basename(parentDir) : dirBase)
+      .replace(/[_-]+/g, ' ');
+    let bookName = fallbackName;
+    for (const outlinePath of [join(resolvedDir, 'outline.json'), join(parentDir, 'outline.json')]) {
+      if (existsSync(outlinePath)) {
+        try {
+          const outlineData = JSON.parse(await readFile(outlinePath, 'utf8')) as { pitch?: { title?: string } };
+          if (outlineData?.pitch?.title?.trim()) {
+            bookName = outlineData.pitch.title.trim();
+            break;
+          }
+        } catch {
+          // ignore malformed outline.json
+        }
+      }
+    }
     res.json({
       folderPath: resolvedDir,
-      bookName: basename(resolvedDir).replace(/[_-]+/g, ' '),
+      bookName,
       chapters,
     });
   } catch (err) {

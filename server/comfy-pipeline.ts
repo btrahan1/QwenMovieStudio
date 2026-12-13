@@ -246,10 +246,11 @@ function buildBeatPrompt(
   mode: ServerComfyMode,
   sp: ServerScreenplay,
   beat: ServerTimelineBeat,
-  inheritedEnv?: string
+  inheritedEnv?: string,
+  animateDialogue = false
 ): string {
   const isPhoto = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
-  const isTalking = mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon';
+  const isTalking = Boolean(animateDialogue || mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon');
   const style = isPhoto
     ? 'photorealistic cinematic live-action film still, shot on 35mm lens, natural skin texture, crisp focus, shallow depth of field, movie lighting'
     : 'vibrant Korean WebToon manhwa comic illustration, clean sharp ink lineart, rich cel-shaded colors, expressive cinematic lighting';
@@ -656,6 +657,10 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
   let firstImage: Image | null = null;
   let lastVisualEnv = '';
 
+  const doDialogueAnim = Boolean(opts.animateDialogue || mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon');
+  const doActionAnim = Boolean(opts.animateActions);
+  const isPhotoStyle = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
+
   for (let i = 0; i < lineBeats.length; i++) {
     checkCancel();
     const b = lineBeats[i];
@@ -666,7 +671,7 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       `Generating AI shot ${i + 1} / ${lineBeats.length} via Flux…`,
       12 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 52)
     );
-    const prompt = buildBeatPrompt(mode, screenplay, b, lastVisualEnv);
+    const prompt = buildBeatPrompt(mode, screenplay, b, lastVisualEnv, doDialogueAnim);
     const targetMember = b.visualPrompt
       ? detectFeaturedMember(screenplay, b)
       : screenplay.cast.find((c) => c.id === b.who);
@@ -697,9 +702,7 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
   }
 
   // Optional Pass 2: Hybrid Animation (Lip-Synced Dialogue + I2V Action Scenes!)
-  const doDialogueAnim = Boolean(opts.animateDialogue || mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon');
-  const doActionAnim = Boolean(opts.animateActions);
-  const beatVideoClips = new Map<number, { frames: Image[]; fps: number }>();
+  const beatVideoClips = new Map<number, { frames: Image[]; fps: number; loop?: boolean }>();
 
   if (doDialogueAnim && opts.serverPort) {
     for (let i = 0; i < lineBeats.length; i++) {
@@ -718,7 +721,7 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
             wavUrl: b.wavUrl,
             durationSec: b.durationSec ?? Math.max(1, b.end - b.start),
             seed: beatSeeds.get(b.index) ?? 42,
-            steps: 10,
+            steps: 14,
             minResolution: 384,
           }),
         });
@@ -738,6 +741,9 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
   if (doActionAnim && opts.serverPort) {
     const animW = format.height > format.width ? 448 : 768;
     const animH = format.height > format.width ? 768 : 448;
+    const styleMotionSuffix = isPhotoStyle
+      ? 'cinematic live-action film motion, natural camera movement, dramatic atmospheric physics'
+      : '2D anime cel-shaded animation, smooth character motion, dynamic action lines, vivid colors';
     for (let i = 0; i < lineBeats.length; i++) {
       checkCancel();
       const b = lineBeats[i];
@@ -749,12 +755,13 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       if (!imgUrl || !isActionShot || durSec < 1.5) continue;
       onProgress?.(`Animating action scene ${i + 1} / ${lineBeats.length} (I2V)…`, 69 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 5));
       try {
+        const baseActionPrompt = b.visualPrompt?.trim() || b.text?.trim() || 'dynamic character motion';
         const aRes = await fetch(`http://127.0.0.1:${opts.serverPort}/api/comfy/animate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             imageUrl: imgUrl,
-            prompt: b.visualPrompt?.trim() || 'smooth cinematic motion, atmospheric movement',
+            prompt: `${baseActionPrompt}, ${styleMotionSuffix}`,
             durationSec: Math.min(4.5, durSec),
             width: animW,
             height: animH,
@@ -766,7 +773,8 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
           const loaded = await Promise.all(
             aData.frameUrls.map((u) => loadImage(join(ROOT, u.replace(/^\//, ''))))
           );
-          beatVideoClips.set(b.index, { frames: loaded, fps: aData.fps ?? 8 });
+          // Stretch / ping-pong short I2V clips smoothly across the full beat so action shots never freeze early!
+          beatVideoClips.set(b.index, { frames: loaded, fps: aData.fps ?? 8, loop: true });
         }
       } catch {
         // non-fatal: fall back to Ken Burns still
@@ -848,7 +856,16 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       let zoom = 1.0 + Math.max(0, Math.min(1, (t - currentBeatStart) / currentBeatDur)) * 0.06;
       if (beat && beatVideoClips.has(beat.index)) {
         const clip = beatVideoClips.get(beat.index)!;
-        const idx = Math.min(clip.frames.length - 1, Math.max(0, Math.floor((t - beat.start) * clip.fps)));
+        const rawIdx = Math.max(0, Math.floor((t - beat.start) * clip.fps));
+        let idx: number;
+        if (clip.loop && clip.frames.length > 1) {
+          // Ping-pong loop so short 3s action I2V clips stay smoothly animated for the entire 7-9s line!
+          const period = (clip.frames.length - 1) * 2;
+          const phase = rawIdx % period;
+          idx = phase < clip.frames.length ? phase : period - phase;
+        } else {
+          idx = Math.min(clip.frames.length - 1, rawIdx);
+        }
         drawImg = clip.frames[idx];
         zoom = 1.02;
       }

@@ -63,6 +63,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
   const reuseScriptCheck = document.getElementById('drop-reuse-script') as HTMLInputElement | null;
   const animDialogueCheck = document.getElementById('drop-anim-dialogue') as HTMLInputElement | null;
   const animActionsCheck = document.getElementById('drop-anim-actions') as HTMLInputElement | null;
+  const animSeriesPresetBtn = document.getElementById('drop-anim-series-preset') as HTMLButtonElement | null;
   const liveActionPresetBtn = document.getElementById('drop-live-action-preset') as HTMLButtonElement | null;
   const listEl = document.getElementById('drop-chapter-list') as HTMLDivElement;
   const summaryEl = document.getElementById('drop-summary') as HTMLDivElement;
@@ -194,6 +195,15 @@ export function initBookDrop(hooks: BookDropHooks): void {
     renderList();
   });
 
+  animSeriesPresetBtn?.addEventListener('click', () => {
+    if (running) return;
+    engineSelect.value = 'comfy_webtoon';
+    if (reuseScriptCheck) reuseScriptCheck.checked = true;
+    if (animDialogueCheck) animDialogueCheck.checked = false;
+    if (animActionsCheck) animActionsCheck.checked = true;
+    summaryEl.textContent = '✨ Animated Series preset active (WebToon Anime + Keep Script + I2V Action Scenes). Check 1 or more episodes and click GO!';
+  });
+
   liveActionPresetBtn?.addEventListener('click', () => {
     if (running) return;
     engineSelect.value = 'comfy_photo';
@@ -225,7 +235,7 @@ export function initBookDrop(hooks: BookDropHooks): void {
         error?: string;
       };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      if (!seriesInput.value.trim() && data.bookName) seriesInput.value = data.bookName;
+      if (data.bookName) seriesInput.value = data.bookName;
       chapters = (data.chapters ?? []).map((c, i) => ({
         id: `ch-${i + 1}`,
         chapterNumber: c.chapterNumber ?? extractChapterNumber(c.name, i + 1),
