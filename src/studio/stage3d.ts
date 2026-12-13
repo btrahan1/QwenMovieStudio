@@ -11,6 +11,7 @@
  *   window.renderFrame3D(tSec)
  */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export type Scene3DPreset =
   | 'orbital_patrol'
@@ -25,6 +26,11 @@ export interface Scene3DConfig {
   durationSec: number;
   backdropUrl?: string;
   seed?: number;
+  models?: {
+    hero?: string;
+    dreadnought?: string;
+    drone?: string;
+  };
 }
 
 declare global {
@@ -69,6 +75,125 @@ function createToonGradient(): THREE.DataTexture {
 
 const toonGrad = createToonGradient();
 const outlineMat = new THREE.MeshBasicMaterial({ color: 0x060912, side: THREE.BackSide });
+const gltfLoader = new GLTFLoader();
+const glbCache = new Map<string, THREE.Group | null>();
+
+/** Vertex-normal extruded ink outline material — hugs complex .glb silhouettes cleanly! */
+function makeGlbOutlineMaterial(thickness = 0.018): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uThickness: { value: thickness },
+      uColor: { value: new THREE.Color(0x060912) },
+    },
+    vertexShader: `
+      uniform float uThickness;
+      void main() {
+        vec3 pos = position + normalize(normal) * uThickness;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 1.0);
+      }
+    `,
+    side: THREE.BackSide,
+  });
+}
+
+/**
+ * Load a .glb model from /assets3d/, normalize its scale & facing, and auto-wrap
+ * every mesh in our Heavy Metal 3-step anime cel-shader + vertex-normal ink outline.
+ * Returns null cleanly if the file does not exist (falls back to procedural ships).
+ */
+async function loadToonGlb(
+  url: string,
+  opts: {
+    targetLength: number;
+    baseColor: number;
+    emissive?: number;
+    emissiveIntensity?: number;
+    outlineThickness?: number;
+    yawOffset?: number;
+  }
+): Promise<THREE.Group | null> {
+  if (!glbCache.has(url)) {
+    try {
+      const check = await fetch(url, { method: 'HEAD' });
+      if (!check.ok) {
+        glbCache.set(url, null);
+        return null;
+      }
+      const gltf = await gltfLoader.loadAsync(url);
+      glbCache.set(url, gltf.scene);
+    } catch {
+      glbCache.set(url, null);
+      return null;
+    }
+  }
+  const template = glbCache.get(url);
+  if (!template) return null;
+
+  const model = template.clone(true);
+
+  // Measure raw bounds and normalize to targetLength centered at origin
+  const rawBox = new THREE.Box3().setFromObject(model);
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  rawBox.getCenter(rawCenter);
+
+  const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z, 0.001);
+  const scale = opts.targetLength / maxDim;
+
+  const pivot = new THREE.Group();
+  model.position.sub(rawCenter);
+  pivot.add(model);
+  pivot.scale.setScalar(scale);
+
+  // Apply 3-step anime MeshToonMaterial + vertex-normal ink outline to every mesh
+  const outlineThicknessLocal = (opts.outlineThickness ?? 0.025) / Math.max(scale, 0.001);
+  const glbOutline = makeGlbOutlineMaterial(outlineThicknessLocal);
+  const meshes: THREE.Mesh[] = [];
+  model.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+  });
+
+  for (const mesh of meshes) {
+    if (mesh.geometry && !mesh.geometry.attributes.normal) {
+      mesh.geometry.computeVertexNormals();
+    }
+    const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const origMap = (origMat as THREE.MeshStandardMaterial | undefined)?.map ?? null;
+    const origColor = (origMat as THREE.MeshStandardMaterial | undefined)?.color;
+    // Blend existing vertex/material color with our anime palette tint if it's untextured white/gray
+    const useColor = origMap
+      ? new THREE.Color(0xffffff)
+      : origColor && (origColor.r + origColor.g + origColor.b) < 2.6
+        ? origColor.clone().lerp(new THREE.Color(opts.baseColor), 0.55)
+        : new THREE.Color(opts.baseColor);
+
+    mesh.material = new THREE.MeshToonMaterial({
+      color: useColor,
+      map: origMap,
+      gradientMap: toonGrad,
+      emissive: new THREE.Color(opts.emissive ?? 0x000000),
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+    });
+
+    const outlineMesh = new THREE.Mesh(mesh.geometry, glbOutline);
+    outlineMesh.position.copy(mesh.position);
+    outlineMesh.rotation.copy(mesh.rotation);
+    outlineMesh.scale.copy(mesh.scale);
+    mesh.parent?.add(outlineMesh);
+  }
+
+  const wrapper = new THREE.Group();
+  if (opts.yawOffset) pivot.rotation.y = opts.yawOffset;
+  wrapper.add(pivot);
+  return wrapper;
+}
 
 function makeToonMesh(geo: THREE.BufferGeometry, color: number, outlineScale = 1.045): THREE.Group {
   const g = new THREE.Group();
@@ -310,22 +435,83 @@ window.initScene3D = async (cfg: Scene3DConfig) => {
   dreadnoughtVeins = null;
   speedLines = null;
 
-  const h = buildStarfighter(0xf59e0b);
-  heroShip = h.group;
-  heroThrusters.push(...h.thrusters);
+  // Try loading real cel-shaded .glb models from /assets3d/ (falls back to procedural Heavy Metal ships)
+  const heroGlbUrl = cfg.models?.hero ?? '/assets3d/valkyrie.glb';
+  const dreadGlbUrl = cfg.models?.dreadnought ?? '/assets3d/dreadnought.glb';
+
+  const loadedHero = await loadToonGlb(heroGlbUrl, {
+    targetLength: 4.8,
+    baseColor: 0x3b4d6b,
+    emissive: 0x0f172a,
+    emissiveIntensity: 0.25,
+    outlineThickness: 0.045,
+    yawOffset: -Math.PI / 2,
+  });
+  if (loadedHero) {
+    // Attach twin glowing cyan ion thruster plumes to the rear of the .glb starfighter
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 });
+    for (const side of [-1, 1]) {
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.8, 8), flameMat);
+      flame.rotation.x = Math.PI / 2;
+      flame.position.set(side * 0.36, -0.05, 2.75);
+      loadedHero.add(flame);
+      heroThrusters.push(flame);
+    }
+    heroShip = loadedHero;
+  } else {
+    const h = buildStarfighter(0xf59e0b);
+    heroShip = h.group;
+    heroThrusters.push(...h.thrusters);
+  }
   scene.add(heroShip);
 
   if (currentPreset === 'orbital_patrol') {
-    const w = buildStarfighter(0x22d3ee);
-    wingmanShip = w.group;
-    heroThrusters.push(...w.thrusters);
+    const loadedWing = await loadToonGlb(heroGlbUrl, {
+      targetLength: 4.4,
+      baseColor: 0x2a526e,
+      emissive: 0x082f49,
+      emissiveIntensity: 0.25,
+      outlineThickness: 0.042,
+      yawOffset: -Math.PI / 2,
+    });
+    if (loadedWing) {
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.92 });
+      for (const side of [-1, 1]) {
+        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.6, 8), flameMat);
+        flame.rotation.x = Math.PI / 2;
+        flame.position.set(side * 0.34, -0.05, 2.55);
+        loadedWing.add(flame);
+        heroThrusters.push(flame);
+      }
+      wingmanShip = loadedWing;
+    } else {
+      const w = buildStarfighter(0x22d3ee);
+      wingmanShip = w.group;
+      heroThrusters.push(...w.thrusters);
+    }
     scene.add(wingmanShip);
   }
 
   if (currentPreset === 'dreadnought_reveal' || currentPreset === 'swarm_launch' || currentPreset === 'space_dogfight') {
-    const d = buildDreadnought();
-    dreadnought = d.group;
-    dreadnoughtVeins = d.veinMat;
+    const loadedDread = await loadToonGlb(dreadGlbUrl, {
+      targetLength: 30,
+      baseColor: 0x1b1d36,
+      emissive: 0x3b0764,
+      emissiveIntensity: 0.45,
+      outlineThickness: 0.16,
+    });
+    if (loadedDread) {
+      const veinMat = new THREE.MeshBasicMaterial({ color: 0xd946ef });
+      const core = new THREE.Mesh(new THREE.SphereGeometry(2.3, 14, 12), veinMat);
+      core.position.set(0, -1.2, 13.8);
+      loadedDread.add(core);
+      dreadnought = loadedDread;
+      dreadnoughtVeins = veinMat;
+    } else {
+      const d = buildDreadnought();
+      dreadnought = d.group;
+      dreadnoughtVeins = d.veinMat;
+    }
     scene.add(dreadnought);
   }
 

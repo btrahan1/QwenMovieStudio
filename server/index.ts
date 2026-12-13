@@ -34,9 +34,10 @@ void ensureAllSfx(SFX_DIR);
 const app = express();
 app.use(express.json({ limit: '15mb' }));
 
-// Static: built studio first, then repo root (html pages in dev), then assets/sets.
+// Static: built studio first, then repo root (html pages in dev), then assets/sets/assets3d.
 app.use(express.static(join(ROOT, 'dist')));
 app.use('/assets', express.static(join(ROOT, 'assets')));
+app.use('/assets3d', express.static(join(ROOT, 'assets3d')));
 app.use('/sets', express.static(join(ROOT, 'sets')));
 app.use(express.static(ROOT, { index: false }));
 

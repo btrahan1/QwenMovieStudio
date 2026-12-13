@@ -8,13 +8,14 @@
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const SCENE3D_CACHE = join(ROOT, 'cache', 'comfy', 'scene3d');
+const ASSETS3D_DIR = join(ROOT, 'assets3d');
 
 export interface Scene3DRenderRequest {
   preset: 'orbital_patrol' | 'dreadnought_reveal' | 'swarm_launch' | 'space_dogfight';
@@ -79,8 +80,20 @@ export async function renderScene3DClip(req: Scene3DRenderRequest): Promise<{ fr
   const durationSec = Math.max(1.5, Math.min(15.0, req.durationSec));
   const totalFrames = Math.max(12, Math.ceil(durationSec * fps));
 
+  // Fingerprint any drop-in .glb models in assets3d/ so swapping a model auto-rerenders!
+  let glbSig = 'proc';
+  if (existsSync(ASSETS3D_DIR)) {
+    const files = (await readdir(ASSETS3D_DIR)).filter((f) => f.toLowerCase().endsWith('.glb')).sort();
+    const parts: string[] = [];
+    for (const f of files) {
+      const st = await stat(join(ASSETS3D_DIR, f));
+      parts.push(`${f}:${st.size}:${Math.floor(st.mtimeMs)}`);
+    }
+    if (parts.length > 0) glbSig = parts.join(',');
+  }
+
   const key = createHash('sha1')
-    .update(`s3d_v1|${req.preset}|${req.width}x${req.height}|${fps}|${totalFrames}|${req.seed ?? 42}`)
+    .update(`s3d_v3|${req.preset}|${req.width}x${req.height}|${fps}|${totalFrames}|${req.seed ?? 42}|${glbSig}`)
     .digest('hex')
     .slice(0, 18);
   const outDir = join(SCENE3D_CACHE, key);
