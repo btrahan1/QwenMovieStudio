@@ -302,9 +302,14 @@ app.get('/api/book-drop/rendered', async (req, res) => {
       if (!existsSync(outDir)) continue;
       const mp4s = (await readdir(outDir)).filter((f) => f.toLowerCase().endsWith('.mp4'));
       if (mp4s.length === 0) continue;
+      // Pick the most recently modified MP4 so upgraded -animated / -live-action cuts always win!
+      const withTime = await Promise.all(
+        mp4s.map(async (f) => ({ f, mtime: (await stat(join(outDir, f))).mtimeMs }))
+      );
+      withTime.sort((a, b) => b.mtime - a.mtime);
       done[chNum] = {
         projectName: d.name,
-        mp4Url: `/projects/${encodeURIComponent(d.name)}/out/${encodeURIComponent(mp4s[mp4s.length - 1])}`,
+        mp4Url: `/projects/${encodeURIComponent(d.name)}/out/${encodeURIComponent(withTime[0].f)}`,
       };
     }
     res.json({ done });

@@ -12,6 +12,7 @@ import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -288,6 +289,38 @@ function buildBeatPrompt(
   };
 
   return `${style}, ${shot} of ${actor}, ${emotionCue[emotion] ?? emotionCue.neutral}, background setting is ${setDesc}, high detail, no text, no subtitles`;
+}
+
+/** Local HTTP POST with no 5-minute undici headersTimeout (Sonic/I2V can take >5 min on iGPU). */
+function postLocalJson<T>(port: number, path: string, payload: unknown): Promise<{ ok: boolean; status: number; data: T }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
+    const req = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': body.length },
+        timeout: 0,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let data: T = {} as T;
+          try { data = JSON.parse(text) as T; } catch { /* ignore */ }
+          const status = res.statusCode ?? 500;
+          resolvePromise({ ok: status >= 200 && status < 300, status, data });
+        });
+      }
+    );
+    req.setTimeout(0);
+    req.on('error', rejectPromise);
+    req.write(body);
+    req.end();
+  });
 }
 
 /** Synthesize (or reuse cached) Kokoro TTS WAV directly in-process. */
@@ -713,27 +746,29 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       if (!imgUrl || !b.wavUrl || b.visualPrompt || speakerMember?.isNarrator || b.who === 'narrator') continue;
       onProgress?.(`Animating dialogue ${i + 1} / ${lineBeats.length} (Lip-Sync)…`, 64 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 5));
       try {
-        const tRes = await fetch(`http://127.0.0.1:${opts.serverPort}/api/comfy/talk`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const tRes = await postLocalJson<{ frameUrls?: string[]; fps?: number; error?: string }>(
+          opts.serverPort,
+          '/api/comfy/talk',
+          {
             imageUrl: imgUrl,
             wavUrl: b.wavUrl,
             durationSec: b.durationSec ?? Math.max(1, b.end - b.start),
             seed: beatSeeds.get(b.index) ?? 42,
             steps: 12,
             minResolution: 384,
-          }),
-        });
-        const tData = (await tRes.json()) as { frameUrls?: string[]; fps?: number };
+          }
+        );
+        const tData = tRes.data;
         if (tRes.ok && Array.isArray(tData.frameUrls) && tData.frameUrls.length > 0) {
           const loaded = await Promise.all(
             tData.frameUrls.map((u) => loadImage(join(ROOT, u.replace(/^\//, ''))))
           );
           beatVideoClips.set(b.index, { frames: loaded, fps: tData.fps ?? 25 });
+        } else {
+          console.warn(`[server-render/talk] beat ${b.index} fell back to still:`, tData.error ?? `HTTP ${tRes.status}`);
         }
-      } catch {
-        // non-fatal: fall back to Ken Burns still
+      } catch (err) {
+        console.warn(`[server-render/talk] beat ${b.index} failed:`, err);
       }
     }
   }
@@ -759,28 +794,30 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       onProgress?.(`Animating action scene ${i + 1} / ${lineBeats.length} (I2V)…`, 69 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 5));
       try {
         const baseActionPrompt = b.visualPrompt?.trim() || b.text?.trim() || 'dynamic character motion';
-        const aRes = await fetch(`http://127.0.0.1:${opts.serverPort}/api/comfy/animate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const aRes = await postLocalJson<{ frameUrls?: string[]; fps?: number; error?: string }>(
+          opts.serverPort,
+          '/api/comfy/animate',
+          {
             imageUrl: imgUrl,
             prompt: `${baseActionPrompt}, ${styleMotionSuffix}`,
             durationSec: Math.min(4.5, durSec),
             width: animW,
             height: animH,
             seed: beatSeeds.get(b.index) ?? 42,
-          }),
-        });
-        const aData = (await aRes.json()) as { frameUrls?: string[]; fps?: number };
+          }
+        );
+        const aData = aRes.data;
         if (aRes.ok && Array.isArray(aData.frameUrls) && aData.frameUrls.length > 0) {
           const loaded = await Promise.all(
             aData.frameUrls.map((u) => loadImage(join(ROOT, u.replace(/^\//, ''))))
           );
           // Stretch / ping-pong short I2V clips smoothly across the full beat so action shots never freeze early!
           beatVideoClips.set(b.index, { frames: loaded, fps: aData.fps ?? 8, loop: true });
+        } else {
+          console.warn(`[server-render/anim] beat ${b.index} fell back to still:`, aData.error ?? `HTTP ${aRes.status}`);
         }
-      } catch {
-        // non-fatal: fall back to Ken Burns still
+      } catch (err) {
+        console.warn(`[server-render/anim] beat ${b.index} failed:`, err);
       }
     }
   }
