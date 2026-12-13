@@ -7,6 +7,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         'face-test': resolve(__dirname, 'face-test.html'),
+        stage3d: resolve(__dirname, 'stage3d.html'),
         index: resolve(__dirname, 'index.html'),
       },
     },

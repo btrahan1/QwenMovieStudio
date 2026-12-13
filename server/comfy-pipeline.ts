@@ -29,6 +29,7 @@ import {
   type MediaOverlayState,
   type SystemBoxState,
 } from './overlay.js';
+import { renderScene3DClip } from './render3d.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -96,6 +97,8 @@ export interface ServerScreenplayBeat {
   featuredWho?: string;
   outfit?: string;
   systemBox?: { title?: string; body: string };
+  /** Optional cel-shaded 3D Three.js action shot choreography! */
+  scene3d?: { preset: 'orbital_patrol' | 'dreadnought_reveal' | 'swarm_launch' | 'space_dogfight' };
 }
 
 export interface ServerScreenplayScene {
@@ -734,13 +737,40 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
     if (!firstImage) firstImage = img;
   }
 
-  // Optional Pass 2: Hybrid Animation (Lip-Synced Dialogue + I2V Action Scenes!)
+  // Optional Pass 2: Hybrid Animation (3D Cel-Shaded Action + Lip-Synced Dialogue + I2V Action Scenes!)
   const beatVideoClips = new Map<number, { frames: Image[]; fps: number; loop?: boolean }>();
+
+  // Pass 2a: Render any 3D Cel-Shaded Action beats (instant ~5s 24fps Three.js WebGL choreography!)
+  if (opts.serverPort) {
+    for (let i = 0; i < lineBeats.length; i++) {
+      checkCancel();
+      const b = lineBeats[i];
+      if (!b.scene3d?.preset) continue;
+      onProgress?.(`Rendering 3D cel-shaded action ${i + 1} / ${lineBeats.length} (${b.scene3d.preset})…`, 62 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 4));
+      try {
+        const durSec = Math.max(1.5, b.end - b.start);
+        const clip3d = await renderScene3DClip({
+          preset: b.scene3d.preset,
+          durationSec: durSec,
+          width: Math.min(960, format.width),
+          height: Math.min(544, format.height),
+          fps: 24,
+          seed: beatSeeds.get(b.index) ?? 42,
+          serverPort: opts.serverPort,
+        });
+        const loaded = await Promise.all(clip3d.framePaths.map((p) => loadImage(p)));
+        beatVideoClips.set(b.index, { frames: loaded, fps: clip3d.fps });
+      } catch (err) {
+        console.warn(`[server-render/3d] beat ${b.index} (${b.scene3d.preset}) fell back to still:`, err);
+      }
+    }
+  }
 
   if (doDialogueAnim && opts.serverPort) {
     for (let i = 0; i < lineBeats.length; i++) {
       checkCancel();
       const b = lineBeats[i];
+      if (beatVideoClips.has(b.index)) continue;
       const imgUrl = beatImageUrls.get(b.index);
       const speakerMember = screenplay.cast.find((c) => c.id === b.who);
       if (!imgUrl || !b.wavUrl || b.visualPrompt || speakerMember?.isNarrator || b.who === 'narrator') continue;
