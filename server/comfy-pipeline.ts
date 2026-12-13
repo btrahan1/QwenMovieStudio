@@ -683,8 +683,8 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
             ? `${projectName}:scene:${b.index}`
             : `${seriesKey}:${targetMember?.id ?? b.who ?? 'scene'}`
         );
-    // Vary seed per shot so Flux produces fresh compositions & poses while locked identity keeps faces consistent
-    const actorSeed = baseSeed + b.index * 97;
+    // Lock character seed constant on dialogue shots (Kennel Ad consistency!), vary seed on wide visualPrompt action shots
+    const actorSeed = b.visualPrompt?.trim() ? baseSeed + b.index * 97 : baseSeed;
     beatSeeds.set(b.index, actorSeed);
 
     const { filePath, imageUrl } = await generateComfyFrameLocal({
@@ -721,7 +721,7 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
             wavUrl: b.wavUrl,
             durationSec: b.durationSec ?? Math.max(1, b.end - b.start),
             seed: beatSeeds.get(b.index) ?? 42,
-            steps: 14,
+            steps: 12,
             minResolution: 384,
           }),
         });

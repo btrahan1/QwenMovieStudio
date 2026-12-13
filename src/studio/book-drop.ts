@@ -199,9 +199,9 @@ export function initBookDrop(hooks: BookDropHooks): void {
     if (running) return;
     engineSelect.value = 'comfy_webtoon';
     if (reuseScriptCheck) reuseScriptCheck.checked = true;
-    if (animDialogueCheck) animDialogueCheck.checked = false;
-    if (animActionsCheck) animActionsCheck.checked = true;
-    summaryEl.textContent = '✨ Animated Series preset active (WebToon Anime + Keep Script + I2V Action Scenes). Check 1 or more episodes and click GO!';
+    if (animDialogueCheck) animDialogueCheck.checked = true;
+    if (animActionsCheck) animActionsCheck.checked = false;
+    summaryEl.textContent = '✨ Animated Series preset active (WebToon Anime + Keep Script + Sonic Lip-Sync Dialogue). Check 1 or more episodes and click GO!';
   });
 
   liveActionPresetBtn?.addEventListener('click', () => {
