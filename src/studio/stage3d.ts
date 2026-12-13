@@ -77,6 +77,63 @@ const toonGrad = createToonGradient();
 const outlineMat = new THREE.MeshBasicMaterial({ color: 0x060912, side: THREE.BackSide });
 const gltfLoader = new GLTFLoader();
 const glbCache = new Map<string, THREE.Group | null>();
+const texCache = new Map<string, THREE.CanvasTexture | null>();
+
+/**
+ * Crop the non-white foreground silhouette of a companion concept .png onto a
+ * 1024x1024 CanvasTexture so planar UV projection maps the exact panel lines,
+ * amber canopy, vents, and hull markings onto untextured Hunyuan3D .glb sculpts!
+ */
+function loadCroppedTexture(imageUrl: string): Promise<THREE.CanvasTexture | null> {
+  if (texCache.has(imageUrl)) return Promise.resolve(texCache.get(imageUrl) ?? null);
+  return new Promise((resolvePromise) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      const tmp = document.createElement('canvas');
+      tmp.width = w;
+      tmp.height = h;
+      const tctx = tmp.getContext('2d');
+      if (!tctx) { texCache.set(imageUrl, null); resolvePromise(null); return; }
+      tctx.drawImage(img, 0, 0);
+      const pixels = tctx.getImageData(0, 0, w, h).data;
+
+      let minX = w, minY = h, maxX = 0, maxY = 0;
+      for (let y = 0; y < h; y += 2) {
+        for (let x = 0; x < w; x += 2) {
+          const i = (y * w + x) * 4;
+          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2], a = pixels[i + 3];
+          if (a > 20 && (r < 242 || g < 242 || b < 242)) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX <= minX || maxY <= minY) { minX = 0; minY = 0; maxX = w - 1; maxY = h - 1; }
+      const cw = maxX - minX + 1;
+      const ch = maxY - minY + 1;
+
+      const out = document.createElement('canvas');
+      out.width = 1024;
+      out.height = 1024;
+      const octx = out.getContext('2d')!;
+      octx.drawImage(tmp, minX, minY, cw, ch, 0, 0, 1024, 1024);
+
+      const tex = new THREE.CanvasTexture(out);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = true;
+      tex.needsUpdate = true;
+      texCache.set(imageUrl, tex);
+      resolvePromise(tex);
+    };
+    img.onerror = () => { texCache.set(imageUrl, null); resolvePromise(null); };
+    img.src = imageUrl;
+  });
+}
 
 /** Vertex-normal extruded ink outline material — hugs complex .glb silhouettes cleanly! */
 function makeGlbOutlineMaterial(thickness = 0.018): THREE.ShaderMaterial {
@@ -137,6 +194,10 @@ async function loadToonGlb(
 
   const model = template.clone(true);
 
+  // Check for companion concept .png texture (e.g. valkyrie.png beside valkyrie.glb)
+  const companionTexUrl = url.replace(/\.glb$/i, '.png');
+  const projectedTex = await loadCroppedTexture(companionTexUrl);
+
   // Measure raw bounds and normalize to targetLength centered at origin
   const rawBox = new THREE.Box3().setFromObject(model);
   const rawSize = new THREE.Vector3();
@@ -152,6 +213,14 @@ async function loadToonGlb(
   pivot.add(model);
   pivot.scale.setScalar(scale);
 
+  // Compute planar UV projection in normalized pre-yaw space (matches 3DModelGenerator!)
+  pivot.updateMatrixWorld(true);
+  const projBox = new THREE.Box3().setFromObject(model);
+  const projSize = projBox.getSize(new THREE.Vector3());
+  const dx = Math.max(0.0001, projSize.x);
+  const dy = Math.max(0.0001, projSize.y);
+  const posWorld = new THREE.Vector3();
+
   // Apply 3-step anime MeshToonMaterial + vertex-normal ink outline to every mesh
   const outlineThicknessLocal = (opts.outlineThickness ?? 0.025) / Math.max(scale, 0.001);
   const glbOutline = makeGlbOutlineMaterial(outlineThicknessLocal);
@@ -161,14 +230,28 @@ async function loadToonGlb(
   });
 
   for (const mesh of meshes) {
+    mesh.geometry = mesh.geometry.clone();
     if (mesh.geometry && !mesh.geometry.attributes.normal) {
       mesh.geometry.computeVertexNormals();
     }
     const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const origMap = (origMat as THREE.MeshStandardMaterial | undefined)?.map ?? null;
+    const activeMap = origMap ?? projectedTex;
+
+    // If using companion projected texture on an untextured Hunyuan3D sculpt, generate planar UVs
+    if (!origMap && projectedTex && mesh.geometry.attributes.position) {
+      const pos = mesh.geometry.attributes.position;
+      const uvs = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        posWorld.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        uvs[i * 2] = Math.max(0.005, Math.min(0.995, (posWorld.x - projBox.min.x) / dx));
+        uvs[i * 2 + 1] = Math.max(0.005, Math.min(0.995, (posWorld.y - projBox.min.y) / dy));
+      }
+      mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    }
+
     const origColor = (origMat as THREE.MeshStandardMaterial | undefined)?.color;
-    // Blend existing vertex/material color with our anime palette tint if it's untextured white/gray
-    const useColor = origMap
+    const useColor = activeMap
       ? new THREE.Color(0xffffff)
       : origColor && (origColor.r + origColor.g + origColor.b) < 2.6
         ? origColor.clone().lerp(new THREE.Color(opts.baseColor), 0.55)
@@ -176,10 +259,10 @@ async function loadToonGlb(
 
     mesh.material = new THREE.MeshToonMaterial({
       color: useColor,
-      map: origMap,
+      map: activeMap,
       gradientMap: toonGrad,
       emissive: new THREE.Color(opts.emissive ?? 0x000000),
-      emissiveIntensity: opts.emissiveIntensity ?? 0,
+      emissiveIntensity: activeMap ? Math.min(opts.emissiveIntensity ?? 0, 0.12) : (opts.emissiveIntensity ?? 0),
     });
 
     const outlineMesh = new THREE.Mesh(mesh.geometry, glbOutline);

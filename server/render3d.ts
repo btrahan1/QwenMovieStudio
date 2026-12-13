@@ -80,10 +80,10 @@ export async function renderScene3DClip(req: Scene3DRenderRequest): Promise<{ fr
   const durationSec = Math.max(1.5, Math.min(15.0, req.durationSec));
   const totalFrames = Math.max(12, Math.ceil(durationSec * fps));
 
-  // Fingerprint any drop-in .glb models in assets3d/ so swapping a model auto-rerenders!
+  // Fingerprint any drop-in .glb/.png models in assets3d/ so swapping a model or texture auto-rerenders!
   let glbSig = 'proc';
   if (existsSync(ASSETS3D_DIR)) {
-    const files = (await readdir(ASSETS3D_DIR)).filter((f) => f.toLowerCase().endsWith('.glb')).sort();
+    const files = (await readdir(ASSETS3D_DIR)).filter((f) => /\.(glb|png)$/i.test(f)).sort();
     const parts: string[] = [];
     for (const f of files) {
       const st = await stat(join(ASSETS3D_DIR, f));
@@ -93,7 +93,7 @@ export async function renderScene3DClip(req: Scene3DRenderRequest): Promise<{ fr
   }
 
   const key = createHash('sha1')
-    .update(`s3d_v3|${req.preset}|${req.width}x${req.height}|${fps}|${totalFrames}|${req.seed ?? 42}|${glbSig}`)
+    .update(`s3d_v4|${req.preset}|${req.width}x${req.height}|${fps}|${totalFrames}|${req.seed ?? 42}|${glbSig}`)
     .digest('hex')
     .slice(0, 18);
   const outDir = join(SCENE3D_CACHE, key);
