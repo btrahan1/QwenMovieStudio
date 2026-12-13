@@ -17,8 +17,18 @@ const ROOT = resolve(__dirname, '..');
 const SCENE3D_CACHE = join(ROOT, 'cache', 'comfy', 'scene3d');
 const ASSETS3D_DIR = join(ROOT, 'assets3d');
 
+export type Scene3DPreset =
+  | 'orbital_patrol'
+  | 'dreadnought_reveal'
+  | 'swarm_launch'
+  | 'space_dogfight'
+  | 'train_chase'
+  | 'dbz_powerup'
+  | 'dbz_flash_clash'
+  | 'dbz_beam_clash';
+
 export interface Scene3DRenderRequest {
-  preset: 'orbital_patrol' | 'dreadnought_reveal' | 'swarm_launch' | 'space_dogfight';
+  preset: Scene3DPreset;
   durationSec: number;
   width: number;
   height: number;

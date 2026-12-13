@@ -29,7 +29,7 @@ import {
   type MediaOverlayState,
   type SystemBoxState,
 } from './overlay.js';
-import { renderScene3DClip } from './render3d.js';
+import { renderScene3DClip, type Scene3DPreset } from './render3d.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -98,7 +98,7 @@ export interface ServerScreenplayBeat {
   outfit?: string;
   systemBox?: { title?: string; body: string };
   /** Optional cel-shaded 3D Three.js action shot choreography! */
-  scene3d?: { preset: 'orbital_patrol' | 'dreadnought_reveal' | 'swarm_launch' | 'space_dogfight' };
+  scene3d?: { preset: Scene3DPreset };
 }
 
 export interface ServerScreenplayScene {

@@ -766,6 +766,11 @@ export function createLlmRouter(): Router {
       '- For "narrator" lines (and action/establishing moments), ALWAYS include a rich "visualPrompt" describing the exact scene, character action, or setting happening on screen (no text in image), AND if a cast member appears in that action shot, include "featuredWho": "their_cast_id" so ComfyUI locks their exact face/hair!',
       lockedCastPrompt,
       '- For character dialogue lines, omit "visualPrompt" (so the studio automatically frames that character using their locked "appearance" for Talking Sonic lip-sync!).',
+      '- OPTIONAL 3D CEL-SHADED ACTION SHOTS (Auto-3D Director): For 2-4 big exterior narrator/action beats ONLY when they match one of these genres, you may ALSO attach `"scene3d": { "preset": "<id>" }` alongside `visualPrompt`:',
+      '  * Space / sci-fi battle: `"orbital_patrol"` (fighters flying over Earth), `"dreadnought_reveal"` (giant alien warship looming), `"swarm_launch"` (enemy drones pouring out), `"space_dogfight"` (high-G barrel-roll dogfight).',
+      '  * Train / locomotive chase or heist: `"train_chase"` (midnight steam train roaring through a moonlit canyon).',
+      '  * Anime / martial arts / LitRPG magic duel (Dragon Ball Z style): `"dbz_powerup"` (flaring golden ki aura, levitating rocks, 360 orbit), `"dbz_flash_clash"` (high-speed teleport shockwave exchanges), `"dbz_beam_clash"` (massive cyan-gold vs. violet energy beam struggle!).',
+      '  * NEVER attach `scene3d` to indoor talking scenes, quiet character moments, or genres that do not match the presets above.',
       litrpg
         ? '- LitRPG System Popups: whenever the excerpt has a level-up, stat gain, skill unlock, quest, damage number, or funny system message (at least 1-2 times if it fits!), attach "systemBox": { "title": "SYSTEM ALERT", "body": "..." } to that beat and put a { "type": "sfx", "name": "ding" } or "alert" right before it!'
         : '- STAY FAITHFUL TO THE STORY: DO NOT include systemBox popups, game stats, level-ups, or invented superpowers. Adapt the actual events, genre, quiet emotional beats, and dialogue from the excerpt faithfully, and NEVER break the fourth wall (no "Chapter two ends here").',
