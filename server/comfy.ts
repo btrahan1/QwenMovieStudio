@@ -529,7 +529,7 @@ export function createComfyRouter(): Router {
 
       const outFps = engine === 'ltxv' ? 24 : 8;
       const key = createHash('sha1')
-        .update(`anim2|${engine}|${imageUrl}|${width}x${height}|${durationSec.toFixed(1)}|${seed}|${prompt.slice(0, 120)}`)
+        .update(`anim3|${engine}|${imageUrl}|${width}x${height}|${durationSec.toFixed(1)}|${seed}|${prompt.slice(0, 120)}`)
         .digest('hex')
         .slice(0, 20);
       const outDir = join(COMFY_CACHE, 'anim', key);
@@ -559,7 +559,7 @@ export function createComfyRouter(): Router {
           '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ltxCkpt } },
           '2': { class_type: 'CLIPLoader', inputs: { clip_name: t5Enc, type: 'ltxv' } },
           '3': { class_type: 'LoadImage', inputs: { image: imgInName } },
-          '13': { class_type: 'LTXVPreprocess', inputs: { image: ['3', 0], img_compression: 22 } },
+          '13': { class_type: 'LTXVPreprocess', inputs: { image: ['3', 0], img_compression: 32 } },
           '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
           '5': { class_type: 'CLIPTextEncode', inputs: { text: 'low quality, worst quality, deformed, melting, dissolving, blurry, watermark', clip: ['2', 0] } },
           '6': { class_type: 'LTXVConditioning', inputs: { positive: ['4', 0], negative: ['5', 0], frame_rate: 24.0 } },
@@ -574,7 +574,7 @@ export function createComfyRouter(): Router {
               height,
               length: ltxLength,
               batch_size: 1,
-              strength: 0.95,
+              strength: 0.78,
             },
           },
           '8': { class_type: 'LTXVScheduler', inputs: { steps: 20, max_shift: 2.05, base_shift: 0.95, stretch: true, terminal: 0.1 } },
@@ -585,7 +585,7 @@ export function createComfyRouter(): Router {
               model: ['1', 0],
               add_noise: true,
               noise_seed: seed,
-              cfg: 3.0,
+              cfg: 3.5,
               positive: ['7', 0],
               negative: ['7', 1],
               sampler: ['9', 0],
