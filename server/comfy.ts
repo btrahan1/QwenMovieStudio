@@ -529,7 +529,7 @@ export function createComfyRouter(): Router {
 
       const outFps = engine === 'ltxv' ? 24 : 8;
       const key = createHash('sha1')
-        .update(`anim|${engine}|${imageUrl}|${width}x${height}|${durationSec.toFixed(1)}|${seed}|${prompt.slice(0, 120)}`)
+        .update(`anim2|${engine}|${imageUrl}|${width}x${height}|${durationSec.toFixed(1)}|${seed}|${prompt.slice(0, 120)}`)
         .digest('hex')
         .slice(0, 20);
       const outDir = join(COMFY_CACHE, 'anim', key);
@@ -552,15 +552,16 @@ export function createComfyRouter(): Router {
 
       let workflow: Record<string, unknown>;
       if (engine === 'ltxv') {
-        // Native ComfyUI LTX-Video I2V workflow (length must be 8*k + 1)
-        const rawFrames = Math.max(25, Math.min(97, Math.round(durationSec * 24)));
+        // Native ComfyUI LTX-Video I2V workflow (LTXVPreprocess + 20 steps keeps characters solid with smooth motion)
+        const rawFrames = Math.max(25, Math.min(49, Math.round(Math.min(2.2, durationSec) * 24)));
         const ltxLength = Math.floor((rawFrames - 1) / 8) * 8 + 1;
         workflow = {
           '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ltxCkpt } },
           '2': { class_type: 'CLIPLoader', inputs: { clip_name: t5Enc, type: 'ltxv' } },
           '3': { class_type: 'LoadImage', inputs: { image: imgInName } },
+          '13': { class_type: 'LTXVPreprocess', inputs: { image: ['3', 0], img_compression: 22 } },
           '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
-          '5': { class_type: 'CLIPTextEncode', inputs: { text: 'low quality, worst quality, deformed, jittery, distorted', clip: ['2', 0] } },
+          '5': { class_type: 'CLIPTextEncode', inputs: { text: 'low quality, worst quality, deformed, melting, dissolving, blurry, watermark', clip: ['2', 0] } },
           '6': { class_type: 'LTXVConditioning', inputs: { positive: ['4', 0], negative: ['5', 0], frame_rate: 24.0 } },
           '7': {
             class_type: 'LTXVImgToVideo',
@@ -568,15 +569,15 @@ export function createComfyRouter(): Router {
               positive: ['6', 0],
               negative: ['6', 1],
               vae: ['1', 2],
-              image: ['3', 0],
+              image: ['13', 0],
               width,
               height,
               length: ltxLength,
               batch_size: 1,
-              strength: 0.9,
+              strength: 0.95,
             },
           },
-          '8': { class_type: 'LTXVScheduler', inputs: { steps: 12, max_shift: 2.05, base_shift: 0.95, stretch: true, terminal: 0.1 } },
+          '8': { class_type: 'LTXVScheduler', inputs: { steps: 20, max_shift: 2.05, base_shift: 0.95, stretch: true, terminal: 0.1 } },
           '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
           '10': {
             class_type: 'SamplerCustom',

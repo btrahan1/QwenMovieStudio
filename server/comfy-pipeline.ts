@@ -742,8 +742,8 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
     const animW = format.height > format.width ? 448 : 768;
     const animH = format.height > format.width ? 768 : 448;
     const styleMotionSuffix = isPhotoStyle
-      ? 'cinematic live-action film motion, natural camera movement, dramatic atmospheric physics'
-      : '2D anime cel-shaded animation, smooth character motion, dynamic action lines, vivid colors';
+      ? 'subtle smooth live-action film motion, gentle camera movement, natural atmospheric motion'
+      : '2D anime cel-shaded animation, smooth character motion, steady camera, crisp shapes';
     for (let i = 0; i < lineBeats.length; i++) {
       checkCancel();
       const b = lineBeats[i];
