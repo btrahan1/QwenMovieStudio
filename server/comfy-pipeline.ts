@@ -750,8 +750,11 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       if (beatVideoClips.has(b.index)) continue;
       const imgUrl = beatImageUrls.get(b.index);
       const durSec = Math.max(0.5, b.end - b.start);
-      // Animate action/establishing visualPrompt shots (or narrator shots >= 1.5s)
-      const isActionShot = Boolean(b.visualPrompt?.trim()) || b.who === 'narrator';
+      // Animate ONLY wide establishing / scenery / vehicle / action hero shots (skip close-up faces/hands so LTX-2B never smears faces!)
+      const vp = (b.visualPrompt ?? '').trim();
+      const isCloseUp = b.camera === 'close_up' || /\b(close[- ]?up|extreme close|portrait|fingers|hands holding|looking up at|facial)\b/i.test(vp);
+      const isWideScenery = b.camera === 'wide' || /\b(train|locomotive|tracks|railroad|ship|fighter|starfighter|dreadnought|canyon|bridge|trestle|sky|orbit|earth|planet|stadium|field|explosion|fireball|smoke|steam|embers|mist|storm|depot|platform|horizon|roof|rooftop)\b/i.test(vp);
+      const isActionShot = Boolean(vp) && !isCloseUp && isWideScenery;
       if (!imgUrl || !isActionShot || durSec < 1.5) continue;
       onProgress?.(`Animating action scene ${i + 1} / ${lineBeats.length} (I2V)…`, 69 + Math.round(((i + 1) / Math.max(1, lineBeats.length)) * 5));
       try {
