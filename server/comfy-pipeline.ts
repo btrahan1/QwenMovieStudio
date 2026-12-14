@@ -13,7 +13,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ffmpegPath from 'ffmpeg-static';
@@ -367,49 +367,97 @@ async function fetchComfyCheckpoints(): Promise<string[]> {
  * Catches severe AI anatomy defects (double heads, floating headless clothes,
  * missing/mangled limbs, severely melted faces). Fails open if vision is unavailable.
  */
-async function inspectFrameVisionQc(pngBuffer: Buffer): Promise<{ ok: boolean; reason?: string }> {
+interface VisionQcContext {
+  isSoloDialogue?: boolean;
+  charName?: string;
+  charIdentity?: string;
+  refJpegB64?: string;
+}
+
+async function encodeQcJpegB64(imgBuffer: Buffer): Promise<string> {
+  const src = await loadImage(imgBuffer);
+  const targetW = 512;
+  const targetH = Math.max(256, Math.round(targetW * (src.height / Math.max(1, src.width))));
+  const cv = createCanvas(targetW, targetH);
+  cv.getContext('2d').drawImage(src, 0, 0, targetW, targetH);
+  const jpg = await cv.encode('jpeg', 78);
+  return jpg.toString('base64');
+}
+
+/**
+ * Continuity Supervisor Vision QC via local Qwen Vision (qwen4-35b-a3b, ~0.8-1.2s).
+ * Checks every new Flux frame for:
+ *  1. Severe AI anatomy defects (double heads, floating torsos, mangled limbs/hands, melted faces)
+ *  2. Duplicated characters / identical clones in the same frame
+ *  3. Jarring character divergence vs. locked Cast Bible + side-by-side reference portrait!
+ * Fails open if vision is unavailable.
+ */
+async function inspectFrameVisionQc(
+  pngBuffer: Buffer,
+  ctx?: VisionQcContext
+): Promise<{ ok: boolean; reason?: string; jpegB64?: string }> {
   if (!VISION_QC_ENABLED) return { ok: true };
   try {
-    const src = await loadImage(pngBuffer);
-    const targetW = 512;
-    const targetH = Math.max(256, Math.round(targetW * (src.height / Math.max(1, src.width))));
-    const cv = createCanvas(targetW, targetH);
-    cv.getContext('2d').drawImage(src, 0, 0, targetW, targetH);
-    const jpg = await cv.encode('jpeg', 78);
+    const candB64 = await encodeQcJpegB64(pngBuffer);
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (LLM_API_KEY) headers.Authorization = `Bearer ${LLM_API_KEY}`;
 
+    const content: Array<Record<string, unknown>> = [];
+    if (ctx?.refJpegB64) {
+      const charNote = ctx.charName
+        ? `Expected character: ${ctx.charName}${ctx.charIdentity ? ` (${ctx.charIdentity.slice(0, 140)})` : ''}. `
+        : '';
+      const soloNote = ctx.isSoloDialogue
+        ? 'This is a solo dialogue shot: reject if there is an accidental duplicate clone of the same character. '
+        : '';
+      content.push({
+        type: 'text',
+        text:
+          `Image 1 is the locked reference look for a character. Image 2 is a new candidate shot. ${charNote}${soloNote}` +
+          'Reject Image 2 ONLY if it has: (a) severe AI anatomy defects (double/extra heads, floating headless torso, mangled limbs/fused fingers, severely melted face), (b) an accidental duplicated clone of the same character in the same frame, or (c) a jarring identity mismatch with Image 1 (wrong species, wrong gender, completely different hair color/age, or totally different person). Ignore normal pose, expression, camera angle, or lighting changes. ' +
+          'Reply ONLY JSON: {"ok":true} or {"ok":false,"reason":"short reason"}.',
+      });
+      content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${ctx.refJpegB64}` } });
+      content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${candB64}` } });
+    } else {
+      const charNote = ctx?.charName
+        ? `Expected character: ${ctx.charName}${ctx.charIdentity ? ` (${ctx.charIdentity.slice(0, 140)})` : ''}. `
+        : '';
+      const soloNote = ctx?.isSoloDialogue
+        ? 'This should show ONE single main character (reject duplicated clones of the same person). '
+        : '';
+      content.push({
+        type: 'text',
+        text:
+          `${charNote}${soloNote}` +
+          'Inspect this illustration ONLY for severe AI defects: double/extra heads, duplicated twin clone of the same character in one frame, floating headless torso/clothes, missing/mangled limbs/fused fingers, severely melted face, or glaring wrong species/gender vs the expected character. Ignore artistic style. ' +
+          'Reply ONLY JSON: {"ok":true} or {"ok":false,"reason":"short reason"}.',
+      });
+      content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${candB64}` } });
+    }
+
     const res = await fetch(`${LLM_URL}/v1/chat/completions`, {
       method: 'POST',
       headers,
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         model: LLM_MODEL,
         temperature: 0.0,
-        max_tokens: 80,
+        max_tokens: 90,
         chat_template_kwargs: { enable_thinking: false },
         response_format: { type: 'json_object' },
-        messages: [{
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: 'Inspect this illustration ONLY for severe AI defects: double/extra heads, floating headless torso/clothes, missing/mangled limbs, or severely melted face. Ignore artistic style. Reply ONLY JSON: {"ok":true} or {"ok":false,"reason":"short reason"}.',
-            },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpg.toString('base64')}` } },
-          ],
-        }],
+        messages: [{ role: 'user', content }],
       }),
     });
-    if (!res.ok) return { ok: true };
+    if (!res.ok) return { ok: true, jpegB64: candB64 };
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const raw = data.choices?.[0]?.message?.content?.trim() ?? '';
     const parsed = JSON.parse(raw) as { ok?: boolean; reason?: string };
     if (parsed.ok === false) {
-      return { ok: false, reason: parsed.reason || 'anatomy defect' };
+      return { ok: false, reason: parsed.reason || 'continuity/anatomy defect', jpegB64: candB64 };
     }
-    return { ok: true };
+    return { ok: true, jpegB64: candB64 };
   } catch {
     return { ok: true };
   }
@@ -421,8 +469,9 @@ async function generateComfyFrameLocal(opts: {
   width: number;
   height: number;
   seed: number;
+  qcContext?: VisionQcContext;
   shouldCancel?: () => boolean;
-}): Promise<{ filePath: string; imageUrl: string }> {
+}): Promise<{ filePath: string; imageUrl: string; approvedJpegB64?: string }> {
   const isFlux = /flux/i.test(opts.ckpt);
   const steps = isFlux ? 4 : 20;
   const cfg = isFlux ? 1.0 : 7.0;
@@ -443,6 +492,7 @@ async function generateComfyFrameLocal(opts: {
 
   const maxAttempts = 3; // 1 initial + up to 2 automatic Vision QC rerolls
   let finalBuf: Buffer | null = null;
+  let approvedJpegB64: string | undefined;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const attemptSeed = opts.seed + attempt * 7919;
@@ -518,7 +568,8 @@ async function generateComfyFrameLocal(opts: {
     finalBuf = buf;
 
     if (attempt < maxAttempts - 1) {
-      const qc = await inspectFrameVisionQc(buf);
+      const qc = await inspectFrameVisionQc(buf, opts.qcContext);
+      approvedJpegB64 = qc.jpegB64;
       if (!qc.ok) {
         console.log(`[vision-qc] rejected frame (attempt ${attempt + 1}/${maxAttempts}, seed=${attemptSeed}): ${qc.reason} — rerolling!`);
         continue;
@@ -528,7 +579,7 @@ async function generateComfyFrameLocal(opts: {
   }
 
   await writeFile(outPath, finalBuf!);
-  return { filePath: outPath, imageUrl };
+  return { filePath: outPath, imageUrl, approvedJpegB64 };
 }
 
 function runFfmpeg(args: string[]): Promise<{ code: number; stderr: string }> {
@@ -690,8 +741,25 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
   const beatImages = new Map<number, Image>();
   const beatImageUrls = new Map<number, string>();
   const beatSeeds = new Map<number, number>();
+  const charRefJpegs = new Map<string, string>(); // Locked reference 512px JPEG per character for side-by-side Vision QC!
   let firstImage: Image | null = null;
   let lastVisualEnv = '';
+
+  // Pre-seed Continuity Supervisor with any saved Series Reference Portraits on disk
+  if (screenplay.seriesSlug) {
+    const refsDir = join(ROOT, 'series', screenplay.seriesSlug, 'refs');
+    for (const c of screenplay.cast) {
+      if (c.isNarrator || c.id === 'narrator') continue;
+      const refPng = join(refsDir, `${c.id}.png`);
+      if (existsSync(refPng)) {
+        try {
+          charRefJpegs.set(c.id, await encodeQcJpegB64(await readFile(refPng)));
+        } catch {
+          // ignore unreadable ref
+        }
+      }
+    }
+  }
 
   const doDialogueAnim = Boolean(opts.animateDialogue || mode === 'comfy_talk_photo' || mode === 'comfy_talk_webtoon');
   const doActionAnim = Boolean(opts.animateActions);
@@ -723,14 +791,34 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
     const actorSeed = b.visualPrompt?.trim() ? baseSeed + b.index * 97 : baseSeed;
     beatSeeds.set(b.index, actorSeed);
 
-    const { filePath, imageUrl } = await generateComfyFrameLocal({
+    const isSoloDialogue = !b.visualPrompt?.trim() && Boolean(targetMember && !targetMember.isNarrator && targetMember.id !== 'narrator');
+    const qcContext: VisionQcContext | undefined = targetMember && !targetMember.isNarrator && targetMember.id !== 'narrator'
+      ? {
+          isSoloDialogue,
+          charName: targetMember.name || targetMember.id,
+          charIdentity: targetMember.identity || targetMember.appearance || '',
+          refJpegB64: charRefJpegs.get(targetMember.id),
+        }
+      : undefined;
+
+    const { filePath, imageUrl, approvedJpegB64 } = await generateComfyFrameLocal({
       ckpt,
       prompt,
       width: genW,
       height: genH,
       seed: actorSeed,
+      qcContext,
       shouldCancel,
     });
+    // Lock the first approved solo portrait of each character as their episode continuity reference!
+    if (isSoloDialogue && targetMember && !charRefJpegs.has(targetMember.id)) {
+      try {
+        const refB64 = approvedJpegB64 ?? await encodeQcJpegB64(await readFile(filePath));
+        charRefJpegs.set(targetMember.id, refB64);
+      } catch {
+        // ok
+      }
+    }
     const img = await loadImage(filePath);
     beatImages.set(b.index, img);
     beatImageUrls.set(b.index, imageUrl);
