@@ -438,7 +438,7 @@ export function createComfyRouter(): Router {
 
       let imagesOut: Array<{ filename: string; subfolder: string; type: string }> = [];
       let execError: string | null = null;
-      const deadline = Date.now() + 600_000;
+      const deadline = Date.now() + 1_200_000;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1200));
         const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
@@ -651,7 +651,7 @@ export function createComfyRouter(): Router {
 
       let imagesOut: Array<{ filename: string; subfolder: string; type: string }> = [];
       let execError: string | null = null;
-      const deadline = Date.now() + 600_000;
+      const deadline = Date.now() + 1_200_000;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1200));
         const hRes = await fetch(`${COMFY_URL}/history/${promptId}`);
