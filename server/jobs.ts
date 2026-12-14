@@ -226,7 +226,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const captionsEnabled = body.captionsEnabled !== false;
     const animateDialogue = body.animateDialogue === true;
     const animateActions = body.animateActions === true;
-    const fastSonic = body.fastSonic === true;
+    const fastSonic = body.fastSonic !== false;
     let sp = (body.screenplay && typeof body.screenplay === 'object')
       ? (body.screenplay as ServerScreenplay)
       : null;
@@ -329,7 +329,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const reuseScript = body.reuseScript === true;
     const animateDialogue = body.animateDialogue === true;
     const animateActions = body.animateActions === true;
-    const fastSonic = body.fastSonic === true;
+    const fastSonic = body.fastSonic !== false;
     const ctaUrl = typeof body.ctaUrl === 'string' && body.ctaUrl.trim() ? body.ctaUrl.trim() : 'Available on Kindle Unlimited';
     const coverDataUrl = typeof body.coverDataUrl === 'string' ? body.coverDataUrl : '';
 
@@ -432,6 +432,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
             captionsEnabled,
             animateDialogue,
             animateActions,
+            fastSonic,
             serverPort: getServerPort(),
             shouldCancel: () => job.cancelled,
             onProgress: (msg, pct) => {
@@ -490,6 +491,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const engine = resolveMode(body.engine);
     const format = resolveFormat(body.format);
     const litrpg = body.litrpg === true;
+    const fastSonic = body.fastSonic !== false;
 
     const chRows: JobChapterStatus[] = pitch.chapters.map((ch) => ({
       id: `ch_${ch.number}`,
@@ -594,6 +596,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
             projectName: projName,
             format,
             captionsEnabled: true,
+            fastSonic,
             serverPort: getServerPort(),
             shouldCancel: () => job.cancelled,
             onProgress: (msg, pct) => {
