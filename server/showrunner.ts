@@ -95,7 +95,7 @@ export function createShowrunnerRouter(): Router {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
-    const numChapters = Math.max(1, Math.min(40, Math.floor(Number(body.numChapters) || 10)));
+    const numChapters = Math.max(1, Math.min(40, Math.floor(Number(body.numChapters ?? body.chapters) || 10)));
     const wordsPerChapter = Math.max(400, Math.min(2500, Math.floor(Number(body.wordsPerChapter) || 1000)));
 
     if (!prompt) {
@@ -143,7 +143,8 @@ export function createShowrunnerRouter(): Router {
       '}',
       '',
       'RULES:',
-      `- Create EXACTLY ${numChapters} chapters numbered 1..${numChapters} forming a complete, satisfying season arc (Setup -> Escalation -> Midpoint Twist -> Dark Night -> Climax -> Resolution).`,
+      `- Create EXACTLY ${numChapters} chapters numbered 1..${numChapters} forming a COMPLETE, self-contained story arc that fits cleanly inside ${numChapters} chapters (Beginning -> Escalation -> Climax -> Satisfying Resolution).`,
+      `- CRITICAL: Chapter ${numChapters} is the FINALE — it MUST completely resolve the main plot, defeat the antagonist or answer the central question, and deliver a clear, satisfying ending! NEVER leave the story unfinished at Chapter ${numChapters}.`,
       `- Include "narrator" + 3 to 4 focused, essential main characters in "cast" (do NOT pad the cast with random 1-line side characters!).`,
       `- Valid Kokoro voices: ${voiceList}. Give EVERY character a distinct, well-matched voice!`,
       '- Make the plot crystal clear, concrete, vivid, and full of sharp natural dialogue (never vague poetry or generic AI clichés!).',
