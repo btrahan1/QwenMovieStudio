@@ -142,6 +142,8 @@ export interface ServerRenderOptions {
   animateDialogue?: boolean;
   /** Animate narrator & action visualPrompt shots with Image-to-Video (LTX-Video / SVD-XT). */
   animateActions?: boolean;
+  /** Fast Sonic mode (6 steps @ 320px instead of 12 steps @ 384px — ~2.5x faster on iGPU for BNN/quick clips). */
+  fastSonic?: boolean;
   /** Local server port for optional /api/comfy/talk and /api/comfy/animate passes. */
   serverPort?: number;
   onProgress?: (status: string, pct: number) => void;
@@ -872,8 +874,8 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
             wavUrl: b.wavUrl,
             durationSec: b.durationSec ?? Math.max(1, b.end - b.start),
             seed: beatSeeds.get(b.index) ?? 42,
-            steps: 12,
-            minResolution: 384,
+            steps: opts.fastSonic ? 6 : 12,
+            minResolution: opts.fastSonic ? 320 : 384,
           }
         );
         const tData = tRes.data;
