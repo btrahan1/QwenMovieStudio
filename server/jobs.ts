@@ -98,12 +98,20 @@ export interface StudioJob {
 const jobs = new Map<string, StudioJob>();
 let jobSeq = 0;
 
-function slugify(raw: string): string {
+function slugify(raw: string, maxLen = 64): string {
   return raw
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 42) || 'chapter';
+    .slice(0, maxLen)
+    .replace(/-+$/g, '') || 'chapter';
+}
+
+function makeChapterProjectName(seriesSlug: string, chapterNum: number, chapterTitle: string): string {
+  const sPart = slugify(seriesSlug, 28);
+  const numPart = String(chapterNum).padStart(2, '0');
+  const tPart = slugify(chapterTitle, 24);
+  return `${sPart}-ch${numPart}-${tPart}`;
 }
 
 function resolveFormat(raw: unknown): ServerRenderFormat {
@@ -359,7 +367,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
 
         try {
           const numPrefix = String(row.chapterNumber).padStart(2, '0');
-          const defaultProj = row.projectName || slugify(`${seriesSlug}-ch${numPrefix}-${row.title}`);
+          const defaultProj = row.projectName || makeChapterProjectName(seriesSlug, row.chapterNumber, row.title);
           let sp: ServerScreenplay | null = null;
           let projName = defaultProj;
 
@@ -404,7 +412,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
               throw new Error(llmData.error ?? `Script adaptation failed (HTTP ${llmRes.status})`);
             }
             sp = llmData.screenplay;
-            projName = slugify(`${seriesSlug}-ch${numPrefix}-${row.title}`);
+            projName = makeChapterProjectName(seriesSlug, row.chapterNumber, row.title);
             await saveScreenplayToDisk(projName, sp);
             const recap = await summarizeChapterQuick(row.chapterNumber, row.title, excerpt);
             if (recap) recaps.push(recap);
@@ -573,7 +581,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
           if (job.cancelled) throw new Error('Cancelled');
 
           const sp = llmData.screenplay;
-          const projName = slugify(`${pitch.slug}-ch${String(ch.number).padStart(2, '0')}-${ch.title}`);
+          const projName = makeChapterProjectName(pitch.slug, ch.number, ch.title);
           await saveScreenplayToDisk(projName, sp);
           row.projectName = projName;
 
