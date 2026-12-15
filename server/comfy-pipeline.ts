@@ -31,6 +31,7 @@ import {
   type SystemBoxState,
 } from './overlay.js';
 import { renderScene3DClip, type Scene3DPreset } from './render3d.js';
+import { ensureMusicBed, pickMusicMood } from './music.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -1093,8 +1094,8 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
     throw err;
   }
 
-  // 6. Mux Kokoro voices + SFX into final MP4
-  onProgress?.('Muxing voices + SFX…', 96);
+  // 6. Mux Kokoro voices + SFX + Auto-Ducked Background Soundtrack Bed into final MP4
+  onProgress?.('Muxing voices + SFX + soundtrack…', 96);
   const outDir = join(PROJECTS_DIR, projectName, 'out');
   await mkdir(outDir, { recursive: true });
   const isPhotoOut = mode === 'comfy_photo' || mode === 'comfy_talk_photo';
@@ -1103,6 +1104,20 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
     ? (isAnimOut ? 'live-action' : 'photo')
     : (isAnimOut ? 'webtoon-animated' : 'webtoon');
   const outPath = join(outDir, `${safeTitle(`${screenplay.title}-${suffix}`)}.mp4`);
+
+  const settingText = screenplay.scenes.map((s) => s.setting || '').join(' ');
+  const mood = pickMusicMood({
+    projectName,
+    seriesSlug: screenplay.seriesSlug,
+    title: screenplay.title,
+    settingText,
+  });
+  let musicPath: string | null = null;
+  try {
+    musicPath = await ensureMusicBed(ROOT, mood, totalDuration);
+  } catch (err) {
+    console.warn('[server-render/music] skipped soundtrack bed:', err);
+  }
 
   const muxArgs: string[] = ['-hide_banner', '-loglevel', 'error', '-y', '-i', videoPath];
   const filterParts: string[] = [];
@@ -1118,9 +1133,27 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
       filterParts.push(`[${i + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=${ms}|${ms}[a${i}]`);
       mixLabels.push(`[a${i}]`);
     });
-    filterParts.push(
-      `${mixLabels.join('')}amix=inputs=${audioClips.length}:duration=longest:normalize=0:dropout_transition=0[aout]`
-    );
+    if (musicPath) {
+      const mIdx = audioClips.length + 1;
+      muxArgs.push('-stream_loop', '-1', '-i', musicPath);
+      const baseVol = mood === 'bnn_news' ? 0.24 : 0.20;
+      filterParts.push(
+        `${mixLabels.join('')}amix=inputs=${audioClips.length}:duration=longest:normalize=0:dropout_transition=0,asplit=2[vox][voxsc]`
+      );
+      filterParts.push(
+        `[${mIdx}:a]aformat=sample_rates=44100:channel_layouts=stereo,atrim=0:${totalDuration.toFixed(3)},volume=${baseVol}[musraw]`
+      );
+      filterParts.push(
+        `[musraw][voxsc]sidechaincompress=threshold=0.03:ratio=5:attack=40:release=450[musduck]`
+      );
+      filterParts.push(
+        `[vox][musduck]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]`
+      );
+    } else {
+      filterParts.push(
+        `${mixLabels.join('')}amix=inputs=${audioClips.length}:duration=longest:normalize=0:dropout_transition=0[aout]`
+      );
+    }
   }
   muxArgs.push(
     '-filter_complex', filterParts.join(';'),
