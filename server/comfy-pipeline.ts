@@ -27,6 +27,7 @@ import {
   type CaptionState,
   type CtaState,
   type MediaOverlayState,
+  type NewsBannerState,
   type SystemBoxState,
 } from './overlay.js';
 import { renderScene3DClip, type Scene3DPreset } from './render3d.js';
@@ -1057,7 +1058,15 @@ export async function renderComfyEpisodeServer(opts: ServerRenderOptions): Promi
           caption = { text: beat.text, speaker: member?.name ?? beat.who, progress };
         }
       }
-      drawStudioOverlayServer(ctx, format.width, format.height, caption, cta, captionsEnabled, media, systemBox);
+      const isBnn = screenplay.seriesSlug === 'bart-news-network' || projectName.toLowerCase().startsWith('bnn-');
+      const newsBanner: NewsBannerState | null = isBnn
+        ? {
+            station: 'BNN · CH 8',
+            anchor: 'Martin Reyes',
+            headline: screenplay.title || 'BNN Special Report',
+          }
+        : null;
+      drawStudioOverlayServer(ctx, format.width, format.height, caption, cta, captionsEnabled, media, systemBox, newsBanner);
 
       const imgData = ctx.getImageData(0, 0, format.width, format.height);
       const rawBuf = Buffer.from(imgData.data.buffer, imgData.data.byteOffset, imgData.data.byteLength);

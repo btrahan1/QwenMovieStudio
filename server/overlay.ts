@@ -35,6 +35,12 @@ export interface SystemBoxState {
   progress: number;
 }
 
+export interface NewsBannerState {
+  station: string;
+  anchor: string;
+  headline: string;
+}
+
 let fontsInitialized = false;
 
 /** Register standard Windows UI/bold fonts so captions match Chrome pixel-for-pixel. */
@@ -110,9 +116,66 @@ export function drawStudioOverlayServer(
   cta: CtaState | null,
   enabled = true,
   media: MediaOverlayState | null = null,
-  systemBox: SystemBoxState | null = null
+  systemBox: SystemBoxState | null = null,
+  newsBanner: NewsBannerState | null = null
 ): void {
-  if (!enabled && !cta && !media && !systemBox) return;
+  if (!enabled && !cta && !media && !systemBox && !newsBanner) return;
+
+  // ---- 00. TV Broadcast Lower-Third & Top Live Bug (BNN Channel 8) ----
+  if (newsBanner && !cta) {
+    const pad = Math.round(Math.min(width, height) * 0.032);
+    const barH = Math.max(36, Math.round(Math.min(width, height) * 0.058));
+    const fontSz = Math.max(15, Math.round(barH * 0.48));
+
+    // Top-left red LIVE + BNN CH 8 station bug + clean headline chyron bar across top
+    ctx.save();
+    const liveW = Math.round(barH * 2.15);
+    const callW = Math.round(barH * 2.65);
+
+    // Red LIVE pill
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, liveW, barH, 6);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${fontSz}px "Segoe UI", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('● LIVE', pad + liveW / 2, pad + barH / 2 + 1);
+
+    // Dark navy station callsign
+    ctx.fillStyle = 'rgba(11, 18, 36, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(pad + liveW + 6, pad, callW, barH, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(newsBanner.station, pad + liveW + 6 + callW / 2, pad + barH / 2 + 1);
+
+    // Sleek headline chyron bar extending right (desktop 16:9) or below bug (vertical 9:16)
+    const isVert = height > width;
+    const hlText = newsBanner.headline.replace(/^BNN:\s*/i, '').toUpperCase().slice(0, isVert ? 38 : 62);
+    const hlX = isVert ? pad : pad + liveW + callW + 14;
+    const hlY = isVert ? pad + barH + 6 : pad;
+    const hlW = Math.max(180, width - hlX - pad);
+    const hlH = isVert ? Math.round(barH * 0.85) : barH;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(hlX, hlY, hlW, hlH, 6);
+    ctx.fill();
+    // Crimson left accent stripe
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(hlX, hlY + 4, 5, hlH - 8);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `800 ${Math.max(13, Math.round(hlH * 0.44))}px "Segoe UI", Arial, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.fillText(hlText, hlX + 14, hlY + hlH / 2 + 1, hlW - 22);
+    ctx.restore();
+  }
 
   // ---- 0a. LitRPG Glowing Blue [SYSTEM] Notification Box ----
   if (systemBox && systemBox.body.trim() && !cta) {
