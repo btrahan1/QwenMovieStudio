@@ -6,9 +6,11 @@
  * cache/comfy/<hash>.png so re-renders are instant, and serves them back.
  */
 import { Router } from 'express';
+import ffmpegPath from 'ffmpeg-static';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,6 +40,104 @@ async function uploadToComfyInput(localPath: string, targetName: string): Promis
   }
   const data = (await res.json()) as { name?: string };
   return data.name || targetName;
+}
+
+type ComfyOutputFile = { filename: string; subfolder: string; type: string };
+
+let _saveVideoCapable: boolean | null = null;
+async function hasSaveVideoNode(): Promise<boolean> {
+  if (_saveVideoCapable !== null) return _saveVideoCapable;
+  try {
+    const [r1, r2] = await Promise.all([
+      fetch(`${COMFY_URL}/object_info/CreateVideo`, { signal: AbortSignal.timeout(2500) }),
+      fetch(`${COMFY_URL}/object_info/SaveVideo`, { signal: AbortSignal.timeout(2500) }),
+    ]);
+    if (!r1.ok || !r2.ok) {
+      _saveVideoCapable = false;
+      return false;
+    }
+    const [j1, j2] = (await Promise.all([r1.json(), r2.json()])) as [Record<string, unknown>, Record<string, unknown>];
+    _saveVideoCapable = Boolean(j1.CreateVideo && j2.SaveVideo);
+    console.log(`[comfy] Native SaveVideo MP4 transport on ${COMFY_URL}: ${_saveVideoCapable ? 'ENABLED' : 'disabled (PNG fallback)'}`);
+    return _saveVideoCapable;
+  } catch {
+    return false;
+  }
+}
+
+function extractMp4ToPngFrames(mp4Path: string, outDir: string): Promise<string[]> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    if (!ffmpegPath) {
+      rejectPromise(new Error('ffmpeg-static not found'));
+      return;
+    }
+    const proc = spawn(
+      ffmpegPath,
+      ['-hide_banner', '-loglevel', 'error', '-i', mp4Path, '-start_number', '0', '-y', join(outDir, 'frame_%04d.png')],
+      { windowsHide: true }
+    );
+    let errTxt = '';
+    proc.stderr?.on('data', (d) => { errTxt += d.toString(); });
+    proc.on('error', rejectPromise);
+    proc.on('close', async (code) => {
+      if (code !== 0) {
+        rejectPromise(new Error(`ffmpeg extract failed (${code}): ${errTxt.slice(0, 300)}`));
+        return;
+      }
+      const files = (await readdir(outDir)).filter((f) => /^frame_\d+\.png$/i.test(f)).sort();
+      resolvePromise(files);
+    });
+  });
+}
+
+async function fetchComfyMediaOutputs(
+  outputs: ComfyOutputFile[],
+  outDir: string,
+  urlPrefix: string
+): Promise<string[]> {
+  await mkdir(outDir, { recursive: true });
+  const first = outputs[0];
+  if (first && /\.(mp4|webm|mov|mkv)$/i.test(first.filename)) {
+    // Single-file MP4 transport over LAN (~2 MB instead of 200 PNGs / ~80 MB!)
+    const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(first.filename)}&subfolder=${encodeURIComponent(first.subfolder ?? '')}&type=${encodeURIComponent(first.type ?? 'output')}`;
+    const r = await fetch(viewUrl, { signal: AbortSignal.timeout(60_000) });
+    if (!r.ok) throw new Error(`Failed to download ComfyUI MP4 (${r.status})`);
+    const mp4Path = join(outDir, 'clip.mp4');
+    await writeFile(mp4Path, Buffer.from(await r.arrayBuffer()));
+    const extracted = await extractMp4ToPngFrames(mp4Path, outDir);
+    await unlink(mp4Path).catch(() => {});
+    return extracted.map((f) => `${urlPrefix}/${f}`);
+  }
+
+  // Fallback: parallel batch PNG download (12 concurrent instead of sequential 1-by-1)
+  const frameUrls: string[] = new Array(outputs.length);
+  const BATCH = 12;
+  for (let start = 0; start < outputs.length; start += BATCH) {
+    const slice = outputs.slice(start, start + BATCH);
+    await Promise.all(
+      slice.map(async (meta, offset) => {
+        const i = start + offset;
+        const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(meta.filename)}&subfolder=${encodeURIComponent(meta.subfolder ?? '')}&type=${encodeURIComponent(meta.type ?? 'output')}`;
+        const ir = await fetch(viewUrl);
+        if (!ir.ok) return;
+        const fname = `frame_${String(i).padStart(4, '0')}.png`;
+        await writeFile(join(outDir, fname), Buffer.from(await ir.arrayBuffer()));
+        frameUrls[i] = `${urlPrefix}/${fname}`;
+      })
+    );
+  }
+  return frameUrls.filter(Boolean);
+}
+
+function collectNodeOutputFiles(
+  outputs: Record<string, { images?: ComfyOutputFile[]; videos?: ComfyOutputFile[]; gifs?: ComfyOutputFile[] }>
+): ComfyOutputFile[] {
+  for (const nodeOut of Object.values(outputs)) {
+    if (nodeOut.videos && nodeOut.videos.length > 0) return nodeOut.videos;
+    if (nodeOut.gifs && nodeOut.gifs.length > 0) return nodeOut.gifs;
+    if (nodeOut.images && nodeOut.images.length > 0) return nodeOut.images;
+  }
+  return [];
 }
 
 async function fetchComfyCheckpoints(): Promise<string[]> {
@@ -435,11 +535,24 @@ export function createComfyRouter(): Router {
           class_type: 'SONICNativeRife',
           inputs: { images: ['6', 0], fps: 12.5 },
         },
-        '8': {
+      };
+
+      const useMp4 = await hasSaveVideoNode();
+      if (useMp4) {
+        workflow['8'] = {
+          class_type: 'CreateVideo',
+          inputs: { images: ['7', 0], fps: 25 },
+        };
+        workflow['9'] = {
+          class_type: 'SaveVideo',
+          inputs: { video: ['8', 0], filename_prefix: `qms_talk_${key}`, format: 'mp4', codec: 'h264' },
+        };
+      } else {
+        workflow['8'] = {
           class_type: 'SaveImage',
           inputs: { filename_prefix: `qms_talk_${key}`, images: ['7', 0] },
-        },
-      };
+        };
+      }
 
       const qRes = await fetch(`${COMFY_URL}/prompt`, {
         method: 'POST',
@@ -453,7 +566,7 @@ export function createComfyRouter(): Router {
       }
       const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
 
-      let imagesOut: Array<{ filename: string; subfolder: string; type: string }> = [];
+      let mediaOut: ComfyOutputFile[] = [];
       let execError: string | null = null;
       const deadline = Date.now() + 1_200_000;
       while (Date.now() < deadline) {
@@ -462,7 +575,7 @@ export function createComfyRouter(): Router {
         if (!hRes.ok) continue;
         const hist = (await hRes.json()) as Record<string, {
           status?: { status_str?: string; messages?: Array<[string, Record<string, unknown>]> };
-          outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
+          outputs?: Record<string, { images?: ComfyOutputFile[]; videos?: ComfyOutputFile[]; gifs?: ComfyOutputFile[] }>;
         }>;
         const entry = hist[promptId];
         if (!entry) continue;
@@ -471,13 +584,8 @@ export function createComfyRouter(): Router {
           break;
         }
         if (entry.outputs) {
-          for (const nodeOut of Object.values(entry.outputs)) {
-            if (nodeOut.images && nodeOut.images.length > 0) {
-              imagesOut = nodeOut.images;
-              break;
-            }
-          }
-          if (imagesOut.length > 0) break;
+          mediaOut = collectNodeOutputFiles(entry.outputs);
+          if (mediaOut.length > 0) break;
         }
       }
 
@@ -485,24 +593,13 @@ export function createComfyRouter(): Router {
         res.status(422).json({ fallback: true, error: execError });
         return;
       }
-      if (imagesOut.length === 0) {
+      if (mediaOut.length === 0) {
         res.status(504).json({ fallback: true, error: 'Timed out waiting for ComfyUI Sonic.' });
         return;
       }
 
-      await mkdir(outDir, { recursive: true });
-      const frameUrls: string[] = [];
-      for (let i = 0; i < imagesOut.length; i++) {
-        const meta = imagesOut[i];
-        const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(meta.filename)}&subfolder=${encodeURIComponent(meta.subfolder)}&type=${encodeURIComponent(meta.type)}`;
-        const ir = await fetch(viewUrl);
-        if (!ir.ok) continue;
-        const fname = `frame_${String(i).padStart(4, '0')}.png`;
-        await writeFile(join(outDir, fname), Buffer.from(await ir.arrayBuffer()));
-        frameUrls.push(`/cache/comfy/talk/${key}/${fname}`);
-      }
-
-      res.json({ frameUrls, fps: 25, cached: false });
+      const frameUrls = await fetchComfyMediaOutputs(mediaOut, outDir, `/cache/comfy/talk/${key}`);
+      res.json({ frameUrls, fps: 25, cached: false, mp4Transport: useMp4 });
     } catch (err) {
       res.status(500).json({ fallback: true, error: err instanceof Error ? err.message : String(err) });
     }
@@ -609,7 +706,6 @@ export function createComfyRouter(): Router {
             },
           },
           '11': { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['1', 2] } },
-          '12': { class_type: 'SaveImage', inputs: { filename_prefix: `qms_anim_${key}`, images: ['11', 0] } },
         };
       } else {
         // Native ComfyUI SVD-XT 1.1 I2V workflow (works out of the box with svd_xt_1_1.safetensors!)
@@ -649,8 +745,19 @@ export function createComfyRouter(): Router {
             },
           },
           '5': { class_type: 'VAEDecode', inputs: { samples: ['4', 0], vae: ['1', 2] } },
-          '6': { class_type: 'SaveImage', inputs: { filename_prefix: `qms_anim_${key}`, images: ['5', 0] } },
         };
+      }
+
+      const useMp4Anim = await hasSaveVideoNode();
+      const decNode = engine === 'ltxv' ? '11' : '5';
+      if (useMp4Anim) {
+        workflow['12'] = { class_type: 'CreateVideo', inputs: { images: [decNode, 0], fps: outFps } };
+        workflow['13'] = {
+          class_type: 'SaveVideo',
+          inputs: { video: ['12', 0], filename_prefix: `qms_anim_${key}`, format: 'mp4', codec: 'h264' },
+        };
+      } else {
+        workflow['12'] = { class_type: 'SaveImage', inputs: { filename_prefix: `qms_anim_${key}`, images: [decNode, 0] } };
       }
 
       const qRes = await fetch(`${COMFY_URL}/prompt`, {
@@ -664,7 +771,7 @@ export function createComfyRouter(): Router {
       }
       const { prompt_id: promptId } = (await qRes.json()) as { prompt_id: string };
 
-      let imagesOut: Array<{ filename: string; subfolder: string; type: string }> = [];
+      let mediaOut: ComfyOutputFile[] = [];
       let execError: string | null = null;
       const deadline = Date.now() + 1_200_000;
       while (Date.now() < deadline) {
@@ -673,7 +780,7 @@ export function createComfyRouter(): Router {
         if (!hRes.ok) continue;
         const hist = (await hRes.json()) as Record<string, {
           status?: { status_str?: string; messages?: Array<[string, Record<string, unknown>]> };
-          outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }>;
+          outputs?: Record<string, { images?: ComfyOutputFile[]; videos?: ComfyOutputFile[]; gifs?: ComfyOutputFile[] }>;
         }>;
         const entry = hist[promptId];
         if (!entry) continue;
@@ -682,13 +789,8 @@ export function createComfyRouter(): Router {
           break;
         }
         if (entry.outputs) {
-          for (const nodeOut of Object.values(entry.outputs)) {
-            if (nodeOut.images && nodeOut.images.length > 0) {
-              imagesOut = nodeOut.images;
-              break;
-            }
-          }
-          if (imagesOut.length > 0) break;
+          mediaOut = collectNodeOutputFiles(entry.outputs);
+          if (mediaOut.length > 0) break;
         }
       }
 
@@ -696,24 +798,13 @@ export function createComfyRouter(): Router {
         res.status(422).json({ fallback: true, error: execError });
         return;
       }
-      if (imagesOut.length === 0) {
+      if (mediaOut.length === 0) {
         res.status(504).json({ fallback: true, error: 'Timed out waiting for ComfyUI I2V animation.' });
         return;
       }
 
-      await mkdir(outDir, { recursive: true });
-      const frameUrls: string[] = [];
-      for (let i = 0; i < imagesOut.length; i++) {
-        const meta = imagesOut[i];
-        const viewUrl = `${COMFY_URL}/view?filename=${encodeURIComponent(meta.filename)}&subfolder=${encodeURIComponent(meta.subfolder)}&type=${encodeURIComponent(meta.type)}`;
-        const ir = await fetch(viewUrl);
-        if (!ir.ok) continue;
-        const fname = `frame_${String(i).padStart(4, '0')}.png`;
-        await writeFile(join(outDir, fname), Buffer.from(await ir.arrayBuffer()));
-        frameUrls.push(`/cache/comfy/anim/${key}/${fname}`);
-      }
-
-      res.json({ frameUrls, fps: outFps, engine, cached: false });
+      const frameUrls = await fetchComfyMediaOutputs(mediaOut, outDir, `/cache/comfy/anim/${key}`);
+      res.json({ frameUrls, fps: outFps, engine, cached: false, mp4Transport: useMp4Anim });
     } catch (err) {
       res.status(500).json({ fallback: true, error: err instanceof Error ? err.message : String(err) });
     }
