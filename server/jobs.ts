@@ -226,7 +226,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const captionsEnabled = body.captionsEnabled !== false;
     const animateDialogue = body.animateDialogue === true;
     const animateActions = body.animateActions === true;
-    const fastSonic = body.fastSonic !== false;
+    const fastSonic = body.fastSonic === true;
     let sp = (body.screenplay && typeof body.screenplay === 'object')
       ? (body.screenplay as ServerScreenplay)
       : null;
@@ -329,7 +329,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const reuseScript = body.reuseScript === true;
     const animateDialogue = body.animateDialogue === true;
     const animateActions = body.animateActions === true;
-    const fastSonic = body.fastSonic !== false;
+    const fastSonic = body.fastSonic === true;
     const ctaUrl = typeof body.ctaUrl === 'string' && body.ctaUrl.trim() ? body.ctaUrl.trim() : 'Available on Kindle Unlimited';
     const coverDataUrl = typeof body.coverDataUrl === 'string' ? body.coverDataUrl : '';
 
@@ -491,7 +491,7 @@ export function createJobsRouter(getServerPort: () => number): Router {
     const engine = resolveMode(body.engine);
     const format = resolveFormat(body.format);
     const litrpg = body.litrpg === true;
-    const fastSonic = body.fastSonic !== false;
+    const fastSonic = body.fastSonic === true;
 
     const chRows: JobChapterStatus[] = pitch.chapters.map((ch) => ({
       id: `ch_${ch.number}`,
