@@ -114,7 +114,7 @@ def switch_mode(target: str, force: bool = False) -> tuple[int, dict]:
         IS_SWITCHING = True
         LAST_ERROR = ""
         try:
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
             if target == "coder":
                 if is_port_open(8188):
@@ -131,10 +131,10 @@ def switch_mode(target: str, force: bool = False) -> tuple[int, dict]:
                 subprocess.Popen(
                     ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Mode", mode_arg],
                     cwd=str(KIT_DIR),
+                    stdin=subprocess.DEVNULL,
                     stdout=log_f,
                     stderr=subprocess.STDOUT,
                     creationflags=flags,
-                    close_fds=True,
                 )
                 deadline = time.time() + 90
                 while time.time() < deadline:
@@ -158,14 +158,14 @@ def switch_mode(target: str, force: bool = False) -> tuple[int, dict]:
                 if not script.exists():
                     LAST_ERROR = f"Missing {script}"
                     return 500, {"ok": False, "error": LAST_ERROR}
-                log_f = open(LOGS_DIR / "comfy5090.log", "ab")
+                log_f = open(LOGS_DIR / "comfy5090.log", "wb")
                 subprocess.Popen(
                     ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                     cwd=str(KIT_DIR),
+                    stdin=subprocess.DEVNULL,
                     stdout=log_f,
                     stderr=subprocess.STDOUT,
                     creationflags=flags,
-                    close_fds=True,
                 )
                 deadline = time.time() + 75
                 while time.time() < deadline:
