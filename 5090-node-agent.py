@@ -119,27 +119,35 @@ def switch_mode(target: str, force: bool = False) -> tuple[int, dict]:
             if target == "coder":
                 if is_port_open(8188):
                     kill_port(8188)
-                    time.sleep(2.0)
+                    time.sleep(2.5)
                 script = KIT_DIR / "Start-Llama5090.ps1"
                 if not script.exists():
                     LAST_ERROR = f"Missing {script}"
                     return 500, {"ok": False, "error": LAST_ERROR}
-                log_f = open(LOGS_DIR / "llama5090.log", "ab")
+                # Auto-detect Fast256K (IQ4_XS) vs MaxQuality (UD-Q4_K_XL)
+                iq4 = KIT_DIR / "models" / "Qwen4-35B-A3B-IQ4_XS.gguf"
+                mode_arg = "Fast256K" if iq4.exists() else "MaxQuality"
+                log_f = open(LOGS_DIR / "llama5090.log", "wb")
                 subprocess.Popen(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Mode", "Fast256K"],
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Mode", mode_arg],
                     cwd=str(KIT_DIR),
                     stdout=log_f,
                     stderr=subprocess.STDOUT,
                     creationflags=flags,
                     close_fds=True,
                 )
-                deadline = time.time() + 50
+                deadline = time.time() + 90
                 while time.time() < deadline:
                     ok, _ = fetch_json("http://127.0.0.1:8081/v1/models", 1.5)
                     if ok:
-                        return 200, {"ok": True, "switchedTo": "coder", **get_status()}
-                    time.sleep(1.0)
-                LAST_ERROR = "Timed out waiting for llama-server (:8081) on 5090."
+                        return 200, {"ok": True, "switchedTo": "coder", "llamaMode": mode_arg, **get_status()}
+                    time.sleep(1.2)
+                tail = ""
+                try:
+                    tail = (LOGS_DIR / "llama5090.log").read_text(encoding="utf-8", errors="replace")[-800:]
+                except Exception:
+                    pass
+                LAST_ERROR = f"Timed out waiting for llama-server (:8081) on 5090 ({mode_arg}). Log tail:\n{tail}"
                 return 504, {"ok": False, "error": LAST_ERROR}
 
             else:  # target == "movie"
@@ -186,6 +194,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path.startswith("/status") or self.path == "/":
             self._send(200, get_status())
+            return
+        if self.path.startswith("/logs"):
+            out = {}
+            for name in ("llama5090.log", "comfy5090.log"):
+                p = LOGS_DIR / name
+                if p.exists():
+                    out[name] = p.read_text(encoding="utf-8", errors="replace")[-2500:]
+            self._send(200, {"ok": True, "logs": out})
             return
         self._send(404, {"error": "Not found"})
 
