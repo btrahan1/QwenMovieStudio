@@ -8,15 +8,37 @@
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const COMFY_CACHE = join(ROOT, 'cache', 'comfy');
-const COMFY_INPUT_DIR = process.env.COMFY_INPUT_DIR ?? 'C:\\Projects\\ComfyUI\\input';
 const COMFY_URL = (process.env.COMFY_URL ?? 'http://127.0.0.1:8188').replace(/\/$/, '');
+
+async function uploadToComfyInput(localPath: string, targetName: string): Promise<string> {
+  const bytes = await readFile(localPath);
+  const form = new FormData();
+  const mime = targetName.toLowerCase().endsWith('.wav')
+    ? 'audio/wav'
+    : targetName.toLowerCase().endsWith('.jpg') || targetName.toLowerCase().endsWith('.jpeg')
+      ? 'image/jpeg'
+      : 'image/png';
+  form.append('image', new Blob([bytes], { type: mime }), targetName);
+  form.append('type', 'input');
+  form.append('overwrite', 'true');
+  const res = await fetch(`${COMFY_URL}/upload/image`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    throw new Error(`ComfyUI /upload/image failed (${res.status}): ${await res.text()}`);
+  }
+  const data = (await res.json()) as { name?: string };
+  return data.name || targetName;
+}
 
 async function fetchComfyCheckpoints(): Promise<string[]> {
   try {
@@ -237,10 +259,8 @@ export function createComfyRouter(): Router {
         if (existsSync(localRef)) {
           const redux = await fetchReduxModels();
           if (redux.styleModel && redux.clipVision) {
-            await mkdir(COMFY_INPUT_DIR, { recursive: true });
             const refHash = createHash('sha1').update(refImageUrl).digest('hex').slice(0, 12);
-            refImageName = `qms_ref_${refHash}.png`;
-            await copyFile(localRef, join(COMFY_INPUT_DIR, refImageName));
+            refImageName = await uploadToComfyInput(localRef, `qms_ref_${refHash}.png`);
             styleModel = redux.styleModel;
             clipVision = redux.clipVision;
           }
@@ -363,12 +383,9 @@ export function createComfyRouter(): Router {
         }
       }
 
-      // Copy source portrait + Kokoro WAV into ComfyUI's input/ folder.
-      await mkdir(COMFY_INPUT_DIR, { recursive: true });
-      const imgInName = `qms_${key}_${basename(localImg)}`;
-      const wavInName = `qms_${key}_${basename(localWav)}`;
-      await copyFile(localImg, join(COMFY_INPUT_DIR, imgInName));
-      await copyFile(localWav, join(COMFY_INPUT_DIR, wavInName));
+      // Upload source portrait + Kokoro WAV to ComfyUI's input/ folder over HTTP (works locally AND across LAN!).
+      const imgInName = await uploadToComfyInput(localImg, `qms_${key}_${basename(localImg)}`);
+      const wavInName = await uploadToComfyInput(localWav, `qms_${key}_${basename(localWav)}`);
 
       const checkpoints = await fetchComfyCheckpoints();
       const svdCkpt = checkpoints.find((c) => /svd_xt/i.test(c)) ?? 'svd_xt_1_1.safetensors';
@@ -546,9 +563,7 @@ export function createComfyRouter(): Router {
         }
       }
 
-      await mkdir(COMFY_INPUT_DIR, { recursive: true });
-      const imgInName = `qms_anim_${key}_${basename(localImg)}`;
-      await copyFile(localImg, join(COMFY_INPUT_DIR, imgInName));
+      const imgInName = await uploadToComfyInput(localImg, `qms_anim_${key}_${basename(localImg)}`);
 
       let workflow: Record<string, unknown>;
       if (engine === 'ltxv') {
