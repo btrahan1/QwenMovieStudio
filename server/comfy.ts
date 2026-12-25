@@ -22,11 +22,14 @@ const COMFY_URL = (process.env.COMFY_URL ?? 'http://127.0.0.1:8188').replace(/\/
 async function uploadToComfyInput(localPath: string, targetName: string): Promise<string> {
   const bytes = await readFile(localPath);
   const form = new FormData();
-  const mime = targetName.toLowerCase().endsWith('.wav')
+  const low = targetName.toLowerCase();
+  const mime = low.endsWith('.wav')
     ? 'audio/wav'
-    : targetName.toLowerCase().endsWith('.jpg') || targetName.toLowerCase().endsWith('.jpeg')
+    : low.endsWith('.jpg') || low.endsWith('.jpeg')
       ? 'image/jpeg'
-      : 'image/png';
+      : low.endsWith('.latent')
+        ? 'application/octet-stream'
+        : 'image/png';
   form.append('image', new Blob([bytes], { type: mime }), targetName);
   form.append('type', 'input');
   form.append('overwrite', 'true');
@@ -130,12 +133,13 @@ async function fetchComfyMediaOutputs(
 }
 
 function collectNodeOutputFiles(
-  outputs: Record<string, { images?: ComfyOutputFile[]; videos?: ComfyOutputFile[]; gifs?: ComfyOutputFile[] }>
+  outputs: Record<string, { images?: ComfyOutputFile[]; videos?: ComfyOutputFile[]; gifs?: ComfyOutputFile[]; latents?: ComfyOutputFile[] }>
 ): ComfyOutputFile[] {
   for (const nodeOut of Object.values(outputs)) {
     if (nodeOut.videos && nodeOut.videos.length > 0) return nodeOut.videos;
     if (nodeOut.gifs && nodeOut.gifs.length > 0) return nodeOut.gifs;
     if (nodeOut.images && nodeOut.images.length > 0) return nodeOut.images;
+    if (nodeOut.latents && nodeOut.latents.length > 0) return nodeOut.latents;
   }
   return [];
 }
@@ -163,6 +167,18 @@ async function fetchTextEncoders(): Promise<string[]> {
       CLIPLoader?: { input?: { required?: { clip_name?: [string[]] } } };
     };
     return data?.CLIPLoader?.input?.required?.clip_name?.[0] ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** List model files in a ComfyUI folder via the matching loader node's object_info. */
+async function fetchModelFolder(loaderNode: string, inputKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${COMFY_URL}/object_info/${loaderNode}`, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as Record<string, { input?: { required?: Record<string, [string[]]> } }>;
+    return data?.[loaderNode]?.input?.required?.[inputKey]?.[0] ?? [];
   } catch {
     return [];
   }
@@ -452,6 +468,7 @@ export function createComfyRouter(): Router {
     const seed = typeof body.seed === 'number' ? Math.floor(body.seed) : 42;
     const steps = typeof body.steps === 'number' ? Math.max(6, Math.min(40, Math.floor(body.steps))) : 10;
     const minRes = typeof body.minResolution === 'number' ? Math.max(256, Math.min(768, Math.floor(body.minResolution))) : 384;
+    const fastFps = body.fastFps === true; // skip Rife interpolation: native 12.5fps, ~2x faster
 
     if (!imageUrl || !wavUrl) {
       res.status(400).json({ error: 'imageUrl and wavUrl are required' });
@@ -467,7 +484,7 @@ export function createComfyRouter(): Router {
       }
 
       const key = createHash('sha1')
-        .update(`sonic|${imageUrl}|${wavUrl}|${durationSec.toFixed(2)}|${seed}|${steps}|${minRes}`)
+        .update(`sonic|${imageUrl}|${wavUrl}|${durationSec.toFixed(2)}|${seed}|${steps}|${minRes}|${fastFps ? 'f12' : 'f25'}`)
         .digest('hex')
         .slice(0, 20);
       const outDir = join(COMFY_CACHE, 'talk', key);
@@ -476,7 +493,7 @@ export function createComfyRouter(): Router {
         if (existing.length > 0) {
           res.json({
             frameUrls: existing.map((f) => `/cache/comfy/talk/${key}/${f}`),
-            fps: 25,
+            fps: fastFps ? 12.5 : 25,
             cached: true,
           });
           return;
@@ -538,10 +555,14 @@ export function createComfyRouter(): Router {
       };
 
       const useMp4 = await hasSaveVideoNode();
+      const outFps = fastFps ? 12.5 : 25;
+      // fastFps: skip the Rife interpolation node - VAEDecode feeds the video
+      // writer directly at the sampler's native 12.5fps (~2x fewer frames).
+      const faceOut = fastFps ? ['6', 0] : ['7', 0];
       if (useMp4) {
         workflow['8'] = {
           class_type: 'CreateVideo',
-          inputs: { images: ['7', 0], fps: 25 },
+          inputs: { images: faceOut, fps: outFps },
         };
         workflow['9'] = {
           class_type: 'SaveVideo',
@@ -550,7 +571,7 @@ export function createComfyRouter(): Router {
       } else {
         workflow['8'] = {
           class_type: 'SaveImage',
-          inputs: { filename_prefix: `qms_talk_${key}`, images: ['7', 0] },
+          inputs: { filename_prefix: `qms_talk_${key}`, images: faceOut },
         };
       }
 
@@ -599,7 +620,7 @@ export function createComfyRouter(): Router {
       }
 
       const frameUrls = await fetchComfyMediaOutputs(mediaOut, outDir, `/cache/comfy/talk/${key}`);
-      res.json({ frameUrls, fps: 25, cached: false, mp4Transport: useMp4 });
+      res.json({ frameUrls, fps: outFps, cached: false, mp4Transport: useMp4 });
     } catch (err) {
       res.status(500).json({ fallback: true, error: err instanceof Error ? err.message : String(err) });
     }
@@ -627,21 +648,43 @@ export function createComfyRouter(): Router {
         return;
       }
 
-      const [checkpoints, textEncoders] = await Promise.all([fetchComfyCheckpoints(), fetchTextEncoders()]);
+      const [checkpoints, textEncoders, diffusionModels, vaeModels, loraModels] = await Promise.all([
+        fetchComfyCheckpoints(),
+        fetchTextEncoders(),
+        fetchModelFolder('UNETLoader', 'unet_name'),
+        fetchModelFolder('VAELoader', 'vae_name'),
+        fetchModelFolder('LoraLoaderModelOnly', 'lora_name'),
+      ]);
       const ltxCkpt = checkpoints.find((c) => /ltx/i.test(c));
       const t5Enc = textEncoders.find((t) => /t5/i.test(t));
       const svdCkpt = checkpoints.find((c) => /svd/i.test(c));
-      const engine = (ltxCkpt && t5Enc) ? 'ltxv' : (svdCkpt ? 'svd' : null);
+      const wanCkpt = diffusionModels.find((c) => /wan2\.2.*ti2v.*5b/i.test(c)) ?? diffusionModels.find((c) => /wan.*ti2v/i.test(c));
+      const umt5Enc = textEncoders.find((t) => /umt5/i.test(t));
+      // Wan 2.2 5B TI2V REQUIRES the wan2.2 VAE (higher compression); the wan2.1 VAE causes latent size mismatches.
+      const wanVae = vaeModels.find((v) => /^wan2\.2_vae/i.test(v)) ?? vaeModels.find((v) => /wan.*vae/i.test(v));
+      // Wan 2.2 14B I2V FP8 (high+low noise) + LightX2V 4-step LoRAs. Uses the wan2.1 VAE (NOT wan2.2).
+      const wan14High = diffusionModels.find((c) => /wan2\.2/i.test(c) && /14b/i.test(c) && /high/i.test(c));
+      const wan14Low = diffusionModels.find((c) => /wan2\.2/i.test(c) && /14b/i.test(c) && /low/i.test(c));
+      const wan21Vae = vaeModels.find((v) => /2\.1_vae/i.test(v));
+      const loraHigh = loraModels.find((l) => /lightx2v/i.test(l) && /high/i.test(l));
+      const loraLow = loraModels.find((l) => /lightx2v/i.test(l) && /low/i.test(l));
+      const wan14Ready = Boolean(wan14High && wan14Low && wan21Vae && umt5Enc && loraHigh && loraLow);
+      const engineReq = typeof body.engine === 'string' ? body.engine.trim().toLowerCase() : 'auto';
+      let engine: 'wan14' | 'wan22' | 'ltxv' | 'svd' | null = null;
+      if (engineReq === 'wan14' && wan14Ready) engine = 'wan14';
+      else if (engineReq === 'wan22' || (engineReq === 'auto' && wanCkpt && umt5Enc && wanVae)) engine = 'wan22';
+      else if ((engineReq === 'ltxv' || engineReq === 'auto') && ltxCkpt && t5Enc) engine = 'ltxv';
+      else if ((engineReq === 'svd' || engineReq === 'auto') && svdCkpt) engine = 'svd';
 
       if (!engine) {
         res.status(503).json({
           fallback: true,
-          error: 'No local I2V model found (install LTX-Video + T5-XXL or SVD-XT 1.1 in ComfyUI/models/).',
+          error: `No local I2V model found (requested: ${engineReq}; have wan14=${wan14Ready}, wan=${Boolean(wanCkpt && umt5Enc && wanVae)}, ltx=${Boolean(ltxCkpt && t5Enc)}, svd=${Boolean(svdCkpt)}).`,
         });
         return;
       }
 
-      const outFps = engine === 'ltxv' ? 24 : 8;
+      const outFps = engine === 'ltxv' ? 24 : (engine === 'wan22' || engine === 'wan14') ? 16 : 8;
       const key = createHash('sha1')
         .update(`anim3|${engine}|${imageUrl}|${width}x${height}|${durationSec.toFixed(1)}|${seed}|${prompt.slice(0, 120)}`)
         .digest('hex')
@@ -662,10 +705,129 @@ export function createComfyRouter(): Router {
 
       const imgInName = await uploadToComfyInput(localImg, `qms_anim_${key}_${basename(localImg)}`);
 
+      // ---- Wan 2.2 14B I2V FP8 + LightX2V 4-step LoRAs: 2-PASS split-VRAM design ----
+      // Pass 1 (high-noise, steps 0-2) -> SaveLatent -> free VRAM -> download/re-upload latent.
+      // Pass 2 (low-noise, steps 2-4) -> VAEDecode -> SaveVideo/SaveImage.
+      // Mirrors StoryStudio's animate_shot_wan14_turbo() (verified ~56s for a 3s 768x448 clip on 24GB).
+      if (engine === 'wan14') {
+        const negPrompt = 'distorted face, melting face, warped eyes, extra limbs, blurry, watermark, text';
+        const rawFrames = Math.max(21, Math.min(81, Math.round(Math.min(5.0, durationSec) * 16)));
+        const length = Math.floor((rawFrames - 1) / 4) * 4 + 1;
+        const freeVram = async () => {
+          try { await fetch(`${COMFY_URL}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }); } catch { /* best effort */ }
+        };
+        const runPass = async (wf: Record<string, unknown>, timeoutMs: number): Promise<ComfyOutputFile[]> => {
+          const qRes = await fetch(`${COMFY_URL}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf }) });
+          if (!qRes.ok) throw new Error(`ComfyUI rejected wan14 pass: ${(await qRes.text()).slice(0, 300)}`);
+          const { prompt_id: pid } = (await qRes.json()) as { prompt_id: string };
+          const deadline = Date.now() + timeoutMs;
+          while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 1200));
+            const hRes = await fetch(`${COMFY_URL}/history/${pid}`);
+            if (!hRes.ok) continue;
+            const hist = (await hRes.json()) as Record<string, { status?: { status_str?: string; messages?: Array<[string, Record<string, unknown>]> }; outputs?: Record<string, { images?: ComfyOutputFile[]; videos?: ComfyOutputFile[]; gifs?: ComfyOutputFile[]; latents?: ComfyOutputFile[] }> }>;
+            const entry = hist[pid];
+            if (!entry) continue;
+            if (entry.status?.status_str === 'error') throw new Error(`wan14 pass error: ${JSON.stringify(entry.status.messages ?? 'error').slice(0, 300)}`);
+            if (entry.outputs) {
+              const files = collectNodeOutputFiles(entry.outputs);
+              if (files.length > 0) return files;
+            }
+          }
+          throw new Error('wan14 pass timed out');
+        };
+
+        const buildPass = (unet: string, lora: string, latentNode: Record<string, unknown> | null, tailNodes: Record<string, unknown>) => ({
+          '1': { class_type: 'UNETLoader', inputs: { unet_name: unet, weight_dtype: 'fp8_e4m3fn_fast' } },
+          '2': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: lora, strength_model: 1.0 } },
+          '3': { class_type: 'ModelSamplingSD3', inputs: { model: ['2', 0], shift: 5.0 } },
+          '5': { class_type: 'CLIPLoader', inputs: { clip_name: umt5Enc, type: 'wan' } },
+          '6': { class_type: 'VAELoader', inputs: { vae_name: wan21Vae } },
+          '7': { class_type: 'LoadImage', inputs: { image: imgInName } },
+          '8': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['5', 0] } },
+          '9': { class_type: 'CLIPTextEncode', inputs: { text: negPrompt, clip: ['5', 0] } },
+          '10': { class_type: 'WanImageToVideo', inputs: { positive: ['8', 0], negative: ['9', 0], vae: ['6', 0], width, height, length, batch_size: 1, start_image: ['7', 0] } },
+          ...(latentNode ? { '11': latentNode } : {}),
+          ...tailNodes,
+        });
+
+        // PASS 1: high-noise, steps 0 -> 2, save latent.
+        await freeVram();
+        const wfHigh = buildPass(wan14High!, loraHigh!, null, {
+          '11': { class_type: 'KSamplerAdvanced', inputs: { model: ['3', 0], add_noise: 'enable', noise_seed: seed, steps: 4, cfg: 1.0, sampler_name: 'euler', scheduler: 'simple', positive: ['10', 0], negative: ['10', 1], latent_image: ['10', 2], start_at_step: 0, end_at_step: 2, return_with_leftover_noise: 'enable' } },
+          '12': { class_type: 'SaveLatent', inputs: { samples: ['11', 0], filename_prefix: `qms_w14_${key}` } },
+        });
+        const latFiles = await runPass(wfHigh, 300_000);
+        const latMeta = latFiles[0];
+        if (!latMeta) throw new Error('wan14 pass 1 produced no latent');
+        const latView = `${COMFY_URL}/view?filename=${encodeURIComponent(latMeta.filename)}&subfolder=${encodeURIComponent(latMeta.subfolder ?? '')}&type=${encodeURIComponent(latMeta.type ?? 'output')}`;
+        const latRes = await fetch(latView, { signal: AbortSignal.timeout(60_000) });
+        if (!latRes.ok) throw new Error(`failed to download wan14 latent (${latRes.status})`);
+        const latPath = join(outDir, '_pass1.latent');
+        await mkdir(outDir, { recursive: true });
+        await writeFile(latPath, Buffer.from(await latRes.arrayBuffer()));
+        const latInName = await uploadToComfyInput(latPath, `qms_w14_${key}.latent`);
+        await unlink(latPath).catch(() => {});
+
+        // PASS 2: low-noise, steps 2 -> 4, decode + save.
+        await freeVram();
+        const useMp4 = await hasSaveVideoNode();
+        const tailLow: Record<string, unknown> = useMp4
+          ? { '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['6', 0] } }, '14': { class_type: 'CreateVideo', inputs: { images: ['13', 0], fps: outFps } }, '15': { class_type: 'SaveVideo', inputs: { video: ['14', 0], filename_prefix: `qms_anim_${key}`, format: 'mp4', codec: 'h264' } } }
+          : { '13': { class_type: 'VAEDecode', inputs: { samples: ['12', 0], vae: ['6', 0] } }, '14': { class_type: 'SaveImage', inputs: { filename_prefix: `qms_anim_${key}`, images: ['13', 0] } } };
+        const wfLow = buildPass(wan14Low!, loraLow!, { class_type: 'LoadLatent', inputs: { latent: latInName } }, {
+          '12': { class_type: 'KSamplerAdvanced', inputs: { model: ['3', 0], add_noise: 'disable', noise_seed: seed, steps: 4, cfg: 1.0, sampler_name: 'euler', scheduler: 'simple', positive: ['10', 0], negative: ['10', 1], latent_image: ['11', 0], start_at_step: 2, end_at_step: 4, return_with_leftover_noise: 'disable' } },
+          ...tailLow,
+        });
+        const mediaOut = await runPass(wfLow, 300_000);
+        const frameUrls = await fetchComfyMediaOutputs(mediaOut, outDir, `/cache/comfy/anim/${key}`);
+        res.json({ frameUrls, fps: outFps, engine, cached: false, mp4Transport: useMp4 });
+        return;
+      }
+
       let workflow: Record<string, unknown>;
-      if (engine === 'ltxv') {
+      if (engine === 'wan22') {
+        // Wan 2.2 5B TI2V image-to-video (native ComfyUI nodes; 16fps output, length step 4).
+        const wanLength = Math.max(17, Math.min(121, Math.round(Math.min(5.0, durationSec) * 16 / 4) * 4));
+        workflow = {
+          '1': { class_type: 'UNETLoader', inputs: { unet_name: wanCkpt, weight_dtype: 'default' } },
+          '2': { class_type: 'CLIPLoader', inputs: { clip_name: umt5Enc, type: 'wan' } },
+          '3': { class_type: 'VAELoader', inputs: { vae_name: wanVae } },
+          '4': { class_type: 'LoadImage', inputs: { image: imgInName } },
+          '5': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
+          '6': { class_type: 'CLIPTextEncode', inputs: { text: 'bright colors, oversaturated, extra limbs, extra fingers, disfigured face, watermark, text', clip: ['2', 0] } },
+          '7': {
+            class_type: 'Wan22ImageToVideoLatent',
+            inputs: {
+              vae: ['3', 0],
+              width,
+              height,
+              length: wanLength,
+              batch_size: 1,
+              start_image: ['4', 0],
+            },
+          },
+          '8': {
+            class_type: 'KSampler',
+            inputs: {
+              model: ['1', 0],
+              seed,
+              steps: 20,
+              cfg: 5.0,
+              sampler_name: 'euler',
+              scheduler: 'simple',
+              positive: ['5', 0],
+              negative: ['6', 0],
+              latent_image: ['7', 0],
+              denoise: 1.0,
+            },
+          },
+          '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+        };
+      } else if (engine === 'ltxv') {
         // Native ComfyUI LTX-Video I2V workflow (LTXVPreprocess + 20 steps keeps characters solid with smooth motion)
-        const rawFrames = Math.max(25, Math.min(49, Math.round(Math.min(2.2, durationSec) * 24)));
+        // LTX-Video 0.9.5 was trained on ~5s clips; 121 frames @ 24fps is the safe max on a 24GB card at 768x512.
+        const rawFrames = Math.max(25, Math.min(121, Math.round(Math.min(5.0, durationSec) * 24)));
         const ltxLength = Math.floor((rawFrames - 1) / 8) * 8 + 1;
         workflow = {
           '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ltxCkpt } },
@@ -749,10 +911,11 @@ export function createComfyRouter(): Router {
       }
 
       const useMp4Anim = await hasSaveVideoNode();
-      const decNode = engine === 'ltxv' ? '11' : '5';
+      const decNode = engine === 'ltxv' ? '11' : engine === 'wan22' ? '9' : '5';
       if (useMp4Anim) {
         workflow['12'] = { class_type: 'CreateVideo', inputs: { images: [decNode, 0], fps: outFps } };
-        workflow['13'] = {
+        // NOTE: node id '13' is taken by LTXVPreprocess in the ltxv branch — use '14' to avoid clobbering it.
+        workflow['14'] = {
           class_type: 'SaveVideo',
           inputs: { video: ['12', 0], filename_prefix: `qms_anim_${key}`, format: 'mp4', codec: 'h264' },
         };
